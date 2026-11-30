@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../services/auth_service.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import '../utils/amount_validation.dart';
 import 'about_screen.dart';
 import 'budget_management_screen.dart';
 import 'category_management_screen.dart';
@@ -266,6 +267,18 @@ class ProfileScreen extends StatelessWidget {
                       );
                     },
                   ),
+                  const _CardDivider(),
+                  _ProfileOptionTile(
+                    icon: Icons.savings_rounded,
+                    iconBg: const Color(0xFF082E26),
+                    iconColor: AppTheme.primaryMint,
+                    title: 'Opening Balance',
+                    subtitle: 'Starting cash baseline before logged transactions',
+                    trailingText:
+                        AmountValidation.formatIndianRupees(appState.openingBalance),
+                    trailingTextColor: AppTheme.primaryMint,
+                    onTap: () => _showOpeningBalanceSheet(context, appState),
+                  ),
                 ],
               ),
 
@@ -433,6 +446,171 @@ class ProfileScreen extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+
+  // --- MODAL: Opening Balance ---
+  void _showOpeningBalanceSheet(BuildContext context, AppState appState) {
+    final amountController = TextEditingController(
+      text: AmountValidation.formatEditableAmount(appState.openingBalance),
+    );
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF0A181D),
+      barrierColor: Colors.black.withValues(alpha: 0.7),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: EdgeInsets.only(
+            left: 20,
+            right: 20,
+            top: 16,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1E3842),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Opening Balance',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Set your starting cash balance without distorting income or expense totals.',
+                style: TextStyle(color: Color(0xFF7A9BA8), fontSize: 13),
+              ),
+              const SizedBox(height: 18),
+              const Text(
+                'Opening Amount (₹)',
+                style: TextStyle(
+                  color: Color(0xFF90B0BC),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: amountController,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: const [AmountTextInputFormatter()],
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
+                decoration: InputDecoration(
+                  filled: true,
+                  fillColor: const Color(0xFF061418),
+                  hintText: '0',
+                  hintStyle: const TextStyle(color: Color(0xFF4C6B77)),
+                  prefixText: '₹ ',
+                  prefixStyle: const TextStyle(
+                    color: AppTheme.primaryMint,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: Color(0xFF143540)),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: AppTheme.primaryMint),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 22),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton(
+                  onPressed: () async {
+                    final messenger = ScaffoldMessenger.of(context);
+                    final nav = Navigator.of(ctx);
+                    final validation = AmountValidation.parseAndValidate(
+                      amountController.text,
+                      allowZero: true,
+                      historicalAllowedAmount: appState.openingBalance,
+                    );
+                    if (!validation.isValid) {
+                      messenger.showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            validation.errorMessage ??
+                                'Please enter a valid amount.',
+                          ),
+                          backgroundColor: AppTheme.accentPink,
+                        ),
+                      );
+                      return;
+                    }
+                    final parsed = validation.amount!;
+                    if (validation.requiresConfirmation) {
+                      final confirmed =
+                          await AmountValidation.confirmLargeAmountIfNeeded(
+                        ctx,
+                        amount: parsed,
+                        itemLabel: 'opening balance',
+                        historicalAllowedAmount: appState.openingBalance,
+                      );
+                      if (!confirmed || !ctx.mounted) return;
+                    }
+
+                    final ok = await appState.setOpeningBalance(parsed);
+                    if (ok && ctx.mounted) {
+                      nav.pop();
+                      messenger.showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'Opening balance updated to ${AmountValidation.formatIndianRupees(parsed)}',
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          backgroundColor: const Color(0xFF092E27),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    }
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.primaryMint,
+                    foregroundColor: const Color(0xFF03161C),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  child: const Text(
+                    'Save Opening Balance',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 

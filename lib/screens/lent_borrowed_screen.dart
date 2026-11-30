@@ -5,6 +5,8 @@ import '../services/debt_reminder_library.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../utils/date_restriction.dart';
+import '../utils/amount_validation.dart';
+import '../widgets/insufficient_balance_dialog.dart';
 
 /// Screen for tracking money lent to friends and money borrowed from others,
 /// with full/partial repayment tracking and funny contextual reminders.
@@ -1533,7 +1535,7 @@ class _LentBorrowedScreenState extends State<LentBorrowedScreen>
     final nameController = TextEditingController(text: existing?.personName ?? '');
     final amountController = TextEditingController(
       text: existing != null
-          ? existing.amount.toStringAsFixed(existing.amount.truncateToDouble() == existing.amount ? 0 : 2)
+          ? AmountValidation.formatEditableAmount(existing.amount)
           : '',
     );
     final noteController = TextEditingController(text: existing?.note ?? '');
@@ -1692,6 +1694,7 @@ class _LentBorrowedScreenState extends State<LentBorrowedScreen>
                     TextField(
                       controller: amountController,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: const [AmountTextInputFormatter()],
                       style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 18),
                       decoration: InputDecoration(
                         filled: true,
@@ -1876,30 +1879,91 @@ class _LentBorrowedScreenState extends State<LentBorrowedScreen>
                           padding: const EdgeInsets.symmetric(vertical: 14),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                         ),
-                        onPressed: () {
+                        onPressed: () async {
                           final name = nameController.text.trim();
-                          final amt = double.tryParse(amountController.text.trim());
+                          final messenger = ScaffoldMessenger.of(context);
+                          final nav = Navigator.of(ctx);
 
                           if (name.isEmpty) {
-                            ScaffoldMessenger.of(context).showSnackBar(
+                            messenger.showSnackBar(
                               const SnackBar(content: Text("Please enter the person's name")),
                             );
                             return;
                           }
-                          if (amt == null || amt <= 0) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text("Please enter a valid amount greater than 0")),
+
+                          final validation = AmountValidation.parseAndValidate(
+                            amountController.text,
+                            historicalAllowedAmount: existing?.amount,
+                          );
+                          if (!validation.isValid) {
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  validation.errorMessage ??
+                                      'Please enter a valid amount greater than 0',
+                                ),
+                              ),
+                            );
+                            return;
+                          }
+                          final amt = validation.amount!;
+
+                          if (existing != null && amt < existing.repaidAmount - 0.001) {
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Amount cannot be less than already repaid (${_formatCurrency(existing.repaidAmount)})',
+                                ),
+                              ),
                             );
                             return;
                           }
 
                           if (DateRestriction.isFuture(selectedDate)) {
-                            ScaffoldMessenger.of(context).showSnackBar(
+                            messenger.showSnackBar(
                               const SnackBar(content: Text("Record date cannot be in the future. Please select today or an earlier date.")),
                             );
                             return;
                           }
 
+                          final requiresBalanceCheck =
+                              selectedType == DebtType.lent &&
+                                  (existing == null ||
+                                      existing.type != DebtType.lent ||
+                                      amt > existing.amount);
+                          if (requiresBalanceCheck) {
+                            final excludeId =
+                                existing != null ? 'tx_debt_${existing.id}' : null;
+                            if (!appState.canAffordOutflow(amt,
+                                excludeTransactionId: excludeId)) {
+                              final effectiveBal =
+                                  appState.getEffectiveAvailableBalance(
+                                excludeTransactionId: excludeId,
+                              );
+                              await InsufficientBalanceDialog.show(
+                                ctx,
+                                availableBalance: effectiveBal,
+                                expenseAmount: amt,
+                                amountLabel: 'Lending Amount',
+                              );
+                              return;
+                            }
+                          }
+
+                          if (validation.requiresConfirmation) {
+                            final confirmed =
+                                await AmountValidation.confirmLargeAmountIfNeeded(
+                              ctx,
+                              amount: amt,
+                              itemLabel: selectedType == DebtType.lent
+                                  ? 'lending record'
+                                  : 'borrowing record',
+                              historicalAllowedAmount: existing?.amount,
+                            );
+                            if (!confirmed || !ctx.mounted) return;
+                          }
+
+                          bool saved = false;
                           if (existing != null) {
                             final updated = existing.copyWith(
                               type: selectedType,
@@ -1909,7 +1973,10 @@ class _LentBorrowedScreenState extends State<LentBorrowedScreen>
                               dueDate: selectedDueDate,
                               note: noteController.text.trim(),
                             );
-                            appState.updateDebt(updated);
+                            saved = await appState.updateDebt(
+                              updated,
+                              enforceBalanceValidation: requiresBalanceCheck,
+                            );
                           } else {
                             final newRecord = LentBorrowedRecord(
                               id: 'debt_${DateTime.now().millisecondsSinceEpoch}',
@@ -1920,10 +1987,32 @@ class _LentBorrowedScreenState extends State<LentBorrowedScreen>
                               dueDate: selectedDueDate,
                               note: noteController.text.trim(),
                             );
-                            appState.addDebt(newRecord);
+                            saved = await appState.addDebt(
+                              newRecord,
+                              enforceBalanceValidation: true,
+                            );
                           }
 
-                          Navigator.of(ctx).pop();
+                          if (!saved) {
+                            if (requiresBalanceCheck && ctx.mounted) {
+                              final excludeId =
+                                  existing != null ? 'tx_debt_${existing.id}' : null;
+                              await InsufficientBalanceDialog.show(
+                                ctx,
+                                availableBalance:
+                                    appState.getEffectiveAvailableBalance(
+                                  excludeTransactionId: excludeId,
+                                ),
+                                expenseAmount: amt,
+                                amountLabel: 'Lending Amount',
+                              );
+                            }
+                            return;
+                          }
+
+                          if (ctx.mounted) {
+                            nav.pop();
+                          }
                         },
                         child: Text(
                           existing == null ? 'Save Record' : 'Update Record',
@@ -1949,7 +2038,7 @@ class _LentBorrowedScreenState extends State<LentBorrowedScreen>
   ) {
     final outstanding = record.outstandingAmount;
     final amountController = TextEditingController(
-      text: outstanding.toStringAsFixed(outstanding.truncateToDouble() == outstanding ? 0 : 2),
+      text: AmountValidation.formatEditableAmount(outstanding),
     );
     final noteController = TextEditingController();
     DateTime repaymentDate = DateTime.now();
@@ -2021,10 +2110,12 @@ class _LentBorrowedScreenState extends State<LentBorrowedScreen>
                         Expanded(
                           child: GestureDetector(
                             onTap: () {
-                              setModalState(() {
+                                setModalState(() {
                                 isFullPayment = true;
-                                amountController.text = outstanding.toStringAsFixed(
-                                    outstanding.truncateToDouble() == outstanding ? 0 : 2);
+                                amountController.text =
+                                    AmountValidation.formatEditableAmount(
+                                  outstanding,
+                                );
                               });
                             },
                             child: Container(
@@ -2094,6 +2185,7 @@ class _LentBorrowedScreenState extends State<LentBorrowedScreen>
                     TextField(
                       controller: amountController,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: const [AmountTextInputFormatter()],
                       style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 18),
                       decoration: InputDecoration(
                         filled: true,
@@ -2204,30 +2296,51 @@ class _LentBorrowedScreenState extends State<LentBorrowedScreen>
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                         ),
                         onPressed: () async {
-                          final parsed = double.tryParse(amountController.text.trim());
-                          if (parsed == null || parsed <= 0) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Please enter a valid repayment amount')),
+                          final messenger = ScaffoldMessenger.of(context);
+                          final nav = Navigator.of(ctx);
+                          final validation = AmountValidation.parseAndValidate(
+                            amountController.text,
+                          );
+                          if (!validation.isValid) {
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  validation.errorMessage ??
+                                      'Please enter a valid repayment amount',
+                                ),
+                              ),
                             );
                             return;
                           }
+                          final parsed = validation.amount!;
                           if (parsed > outstanding + 0.001) {
-                            ScaffoldMessenger.of(context).showSnackBar(
+                            messenger.showSnackBar(
                               SnackBar(
-                                content: Text('Amount cannot exceed outstanding balance of ${_formatCurrency(outstanding)}'),
+                                content: Text(
+                                    'Amount cannot exceed outstanding balance of ${_formatCurrency(outstanding)}'),
                               ),
                             );
                             return;
                           }
                           if (DateRestriction.isFuture(repaymentDate)) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Repayment date cannot be in the future.')),
+                            messenger.showSnackBar(
+                              const SnackBar(
+                                  content: Text(
+                                      'Repayment date cannot be in the future.')),
                             );
                             return;
                           }
 
-                          final nav = Navigator.of(ctx);
-                          final messenger = ScaffoldMessenger.of(context);
+                          if (validation.requiresConfirmation) {
+                            final confirmed =
+                                await AmountValidation.confirmLargeAmountIfNeeded(
+                              ctx,
+                              amount: parsed,
+                              itemLabel: 'repayment',
+                            );
+                            if (!confirmed || !ctx.mounted) return;
+                          }
+
                           final success = await appState.recordRepayment(
                             debtId: record.id,
                             amount: parsed,

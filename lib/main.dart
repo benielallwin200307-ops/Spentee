@@ -63,20 +63,33 @@ class SpenteeApp extends StatefulWidget {
   State<SpenteeApp> createState() => _SpenteeAppState();
 }
 
-class _SpenteeAppState extends State<SpenteeApp> {
+class _SpenteeAppState extends State<SpenteeApp> with WidgetsBindingObserver {
   late final AppState _appState;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _appState = widget.appState ?? AppState();
     if (widget.appState == null) {
       _appState.initFromStorage();
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _appState.checkForNewMonthOnResume();
+      });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _appState.checkForNewMonthOnResume();
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _appState.dispose();
     super.dispose();
   }

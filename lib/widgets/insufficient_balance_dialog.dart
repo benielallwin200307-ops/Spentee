@@ -6,12 +6,14 @@ class InsufficientBalanceDialog extends StatelessWidget {
   final double availableBalance;
   final double expenseAmount;
   final double remainingRequired;
+  final String amountLabel;
 
   const InsufficientBalanceDialog({
     super.key,
     required this.availableBalance,
     required this.expenseAmount,
     required this.remainingRequired,
+    this.amountLabel = 'Expense Amount',
   });
 
   /// Displays the Insufficient Balance dialog.
@@ -19,6 +21,7 @@ class InsufficientBalanceDialog extends StatelessWidget {
     BuildContext context, {
     required double availableBalance,
     required double expenseAmount,
+    String amountLabel = 'Expense Amount',
   }) {
     final remaining = (expenseAmount - availableBalance).clamp(0.0, double.infinity);
     return showDialog<void>(
@@ -28,6 +31,7 @@ class InsufficientBalanceDialog extends StatelessWidget {
         availableBalance: availableBalance,
         expenseAmount: expenseAmount,
         remainingRequired: remaining,
+        amountLabel: amountLabel,
       ),
     );
   }
@@ -106,7 +110,7 @@ class InsufficientBalanceDialog extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 _buildRow(
-                  label: 'Expense Amount',
+                  label: amountLabel,
                   value: formatCurrency(expenseAmount),
                   valueColor: Colors.white,
                 ),

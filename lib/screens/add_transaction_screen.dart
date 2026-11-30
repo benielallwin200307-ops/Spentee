@@ -6,6 +6,7 @@ import '../state/app_state.dart';
 import 'lent_borrowed_screen.dart';
 import 'category_management_screen.dart';
 import '../utils/date_restriction.dart';
+import '../utils/amount_validation.dart';
 import '../widgets/spentee_loading.dart';
 import '../widgets/insufficient_balance_dialog.dart';
 
@@ -179,32 +180,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
 
   void _onKeypadTap(String value) {
     setState(() {
-      if (value == 'backspace') {
-        if (_amountStr.isNotEmpty) {
-          _amountStr = _amountStr.substring(0, _amountStr.length - 1);
-          if (_amountStr.isEmpty) _amountStr = '0';
-        }
-      } else if (value == '.') {
-        if (!_amountStr.contains('.')) {
-          _amountStr = '$_amountStr.';
-        }
-      } else {
-        // Digit pressed
-        if (_amountStr == '0') {
-          _amountStr = value;
-        } else {
-          // If decimal present, allow max 2 decimal places
-          if (_amountStr.contains('.')) {
-            final parts = _amountStr.split('.');
-            if (parts.length > 1 && parts[1].length >= 2) {
-              return; // Already 2 decimal places
-            }
-          } else if (_amountStr.length >= 9) {
-            return; // Max integer digits
-          }
-          _amountStr = '$_amountStr$value';
-        }
-      }
+      _amountStr = AmountValidation.applyKeypadInput(_amountStr, value);
     });
   }
 
@@ -704,103 +680,89 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     );
   }
 
+  void _showErrorSnackBar(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFF2A101C),
+        behavior: SnackBarBehavior.floating,
+        shape:
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        content: Row(
+          children: [
+            const Icon(Icons.error_outline_rounded,
+                color: AppTheme.accentPink, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                message,
+                style: const TextStyle(
+                    color: Colors.white, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _onSave() async {
     if (_isSaving) return;
 
-    final parsedAmount = double.tryParse(_amountStr) ?? 0.0;
-    if (parsedAmount <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: const Color(0xFF2A101C),
-          behavior: SnackBarBehavior.floating,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          content: Row(
-            children: const [
-              Icon(Icons.error_outline_rounded,
-                  color: AppTheme.accentPink, size: 20),
-              SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Please enter an amount greater than ₹0!',
-                  style: TextStyle(
-                      color: Colors.white, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ],
-          ),
-        ),
+    final validation = AmountValidation.parseAndValidate(_amountStr);
+    if (!validation.isValid) {
+      _showErrorSnackBar(
+        validation.errorMessage ?? 'Please enter an amount greater than ₹0!',
       );
       return;
     }
+    final parsedAmount = validation.amount!;
 
     if (DateRestriction.isFuture(_selectedDate)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: const Color(0xFF2A101C),
-          behavior: SnackBarBehavior.floating,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          content: Row(
-            children: const [
-              Icon(Icons.error_outline_rounded,
-                  color: AppTheme.accentPink, size: 20),
-              SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Transaction date cannot be in the future! Please select today or an earlier date.',
-                  style: TextStyle(
-                      color: Colors.white, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ],
-          ),
-        ),
+      _showErrorSnackBar(
+        'Transaction date cannot be in the future! Please select today or an earlier date.',
       );
       return;
     }
 
     final appState = AppStateScope.of(context);
     final activeCat = _resolveCategory(appState);
-    final isOwnAccount = _selectedType == TransactionType.transfer &&
-        !Transaction.isInvestmentCategory(activeCat.name);
+    final isInvestment = _selectedType == TransactionType.transfer &&
+        Transaction.isInvestmentCategory(activeCat.name);
+    final isOwnAccount = _selectedType == TransactionType.transfer && !isInvestment;
 
     if (isOwnAccount && _sourceAccount == _destinationAccount) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: const Color(0xFF2A101C),
-          behavior: SnackBarBehavior.floating,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          content: const Row(
-            children: [
-              Icon(Icons.error_outline_rounded,
-                  color: AppTheme.accentPink, size: 20),
-              SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Source and destination accounts must be different!',
-                  style: TextStyle(
-                      color: Colors.white, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
+      _showErrorSnackBar('Source and destination accounts must be different!');
       return;
     }
 
-    // Revalidate available balance immediately before saving for expenses
-    if (_selectedType == TransactionType.expense) {
-      if (!appState.canAffordExpense(parsedAmount)) {
+    // Revalidate available balance immediately before saving for cash outflows (expenses & investments)
+    final isCashOutflow = _selectedType == TransactionType.expense || isInvestment;
+    if (isCashOutflow) {
+      if (!appState.canAffordOutflow(parsedAmount)) {
         await InsufficientBalanceDialog.show(
           context,
           availableBalance: appState.availableBalance,
           expenseAmount: parsedAmount,
+          amountLabel: isInvestment ? 'Investment Amount' : 'Expense Amount',
         );
         return;
       }
+    }
+
+    final typeLabel = _selectedType == TransactionType.expense
+        ? 'Expense'
+        : _selectedType == TransactionType.income
+            ? 'Income'
+            : (isInvestment ? 'Investment' : 'Transfer');
+
+    if (validation.requiresConfirmation) {
+      final confirmed = await AmountValidation.confirmLargeAmountIfNeeded(
+        context,
+        amount: parsedAmount,
+        itemLabel: typeLabel.toLowerCase(),
+      );
+      if (!confirmed || !mounted) return;
     }
 
     setState(() {
@@ -830,17 +792,26 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
         setState(() {
           _isSaving = false;
         });
-        await InsufficientBalanceDialog.show(
-          context,
-          availableBalance: appState.availableBalance,
-          expenseAmount: parsedAmount,
-        );
+        if (isCashOutflow && !appState.canAffordOutflow(parsedAmount)) {
+          await InsufficientBalanceDialog.show(
+            context,
+            availableBalance: appState.availableBalance,
+            expenseAmount: parsedAmount,
+            amountLabel: isInvestment ? 'Investment Amount' : 'Expense Amount',
+          );
+        } else {
+          _showErrorSnackBar('Unable to save transaction. Please check the entered details.');
+        }
         return;
       }
 
       if (!mounted) return;
 
-      final typeLabel = _selectedType == TransactionType.expense
+      setState(() {
+        _isSaving = false;
+      });
+
+      final displayTypeLabel = _selectedType == TransactionType.expense
           ? 'Expense'
           : _selectedType == TransactionType.income
               ? 'Income'
@@ -858,7 +829,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                   color: AppTheme.primaryMint, size: 20),
               const SizedBox(width: 10),
               Text(
-                'Saved ₹${parsedAmount.toStringAsFixed(parsedAmount.truncateToDouble() == parsedAmount ? 0 : 2)} $typeLabel!',
+                'Saved ₹${parsedAmount.toStringAsFixed(parsedAmount.truncateToDouble() == parsedAmount ? 0 : 2)} $displayTypeLabel!',
                 style: const TextStyle(
                     color: Colors.white, fontWeight: FontWeight.w700),
               ),

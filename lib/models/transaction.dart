@@ -58,7 +58,9 @@ class Transaction {
     DateTime? date,
     String? note,
     String? sourceAccount,
+    bool clearSourceAccount = false,
     String? destinationAccount,
+    bool clearDestinationAccount = false,
     String? debtId,
     String? personName,
     DateTime? updatedAt,
@@ -74,8 +76,11 @@ class Transaction {
       categoryColor: categoryColor ?? this.categoryColor,
       date: date ?? this.date,
       note: note ?? this.note,
-      sourceAccount: sourceAccount ?? this.sourceAccount,
-      destinationAccount: destinationAccount ?? this.destinationAccount,
+      sourceAccount:
+          clearSourceAccount ? null : (sourceAccount ?? this.sourceAccount),
+      destinationAccount: clearDestinationAccount
+          ? null
+          : (destinationAccount ?? this.destinationAccount),
       debtId: debtId ?? this.debtId,
       personName: personName ?? this.personName,
       updatedAt: updatedAt ?? this.updatedAt,

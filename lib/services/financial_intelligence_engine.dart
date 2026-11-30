@@ -453,7 +453,7 @@ class FinancialIntelligenceEngine {
 
     // Budgets analysis for current month & year
     final activeBudgets = budgets
-        .where((b) => b.year == now.year && b.month == now.month)
+        .where((b) => !b.isDeleted && b.year == now.year && b.month == now.month)
         .toList();
 
     double totalBudgetLimit = 0.0;
@@ -2021,7 +2021,8 @@ class FinancialIntelligenceEngine {
       final monthName = _monthName(currentMonth);
 
       final activeBudgets = budgets
-          .where((b) => b.year == currentYear && b.month == currentMonth)
+          .where((b) =>
+              !b.isDeleted && b.year == currentYear && b.month == currentMonth)
           .toList();
 
       if (activeBudgets.isEmpty) {
@@ -2622,7 +2623,7 @@ class FinancialIntelligenceEngine {
       'highest_category': insights.highestCategory,
       'data_sufficiency': insights.sufficiencyStatus.name,
       'top_expense_categories_share': minimalCatShares,
-      'active_budgets_count': budgets.length,
+      'active_budgets_count': insights.budgets.length,
     };
   }
 

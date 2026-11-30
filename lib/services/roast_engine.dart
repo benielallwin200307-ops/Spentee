@@ -277,7 +277,12 @@ class RoastCalculationData {
     final topCatWeekRatio =
         thisWeekExpense > 0 ? (topCatWeekAmt / thisWeekExpense) : 0.0;
 
-    // Budget evaluation
+    // Budget evaluation strictly scoped to the active calendar month & year
+    final activeBudgets = budgets
+        .where((b) =>
+            !b.isDeleted && b.year == currentYear && b.month == currentMonth)
+        .toList();
+
     Budget? worstOverrunBudget;
     double worstOverrunAmount = 0.0;
     double worstOverrunRatio = 0.0;
@@ -289,7 +294,7 @@ class RoastCalculationData {
     double totalRemainingBudget = 0.0;
     bool hasBudgetOverrun = false;
 
-    for (final b in budgets) {
+    for (final b in activeBudgets) {
       final spent = b.calculateSpent(transactions);
       if (b.limitAmount > 0) {
         final ratio = spent / b.limitAmount;
@@ -348,8 +353,8 @@ class RoastCalculationData {
       nearLimitRatio: worstNearLimitRatio,
       nearLimitRemaining: worstNearLimitRemaining,
       totalBudgetRemaining: totalRemainingBudget,
-      hasBudgets: budgets.isNotEmpty,
-      allBudgetsRespected: budgets.isNotEmpty && !hasBudgetOverrun,
+      hasBudgets: activeBudgets.isNotEmpty,
+      allBudgetsRespected: activeBudgets.isNotEmpty && !hasBudgetOverrun,
       hasGoalReached: goalReached,
       totalTransactionCount: transactions.length,
       validExpenseCount: validExpenseCount,

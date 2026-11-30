@@ -8,7 +8,7 @@ class AuthService {
   AuthService._();
   static final AuthService instance = AuthService._();
 
-  final FirebaseAuth _auth = FirebaseAuth.instance;
+  FirebaseAuth get _auth => FirebaseAuth.instance;
 
   /// Web OAuth Client ID from google-services.json for Firebase ID token verification.
   static const String serverClientId =
@@ -181,7 +181,11 @@ class AuthService {
     } catch (e) {
       debugPrint('Google Sign-In sign out error: $e');
     }
-    await _auth.signOut();
+    try {
+      await _auth.signOut();
+    } catch (e) {
+      debugPrint('Firebase sign out error: $e');
+    }
   }
 
   /// Delete the current authenticated Firebase user account.

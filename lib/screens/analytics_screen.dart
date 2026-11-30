@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../state/app_state.dart';
+import '../models/budget.dart';
 import '../models/transaction.dart';
 
 class _CategoryStat {
@@ -32,20 +33,39 @@ class AnalyticsScreen extends StatefulWidget {
 
 class _AnalyticsScreenState extends State<AnalyticsScreen> {
   int _selectedFilter = 2; // 0: Daily, 1: Weekly, 2: Monthly, 3: Yearly
-  int _monthIndex = 9; // October (0-indexed: 9)
+  DateTime? _selectedMonth;
+  int? _lastActiveYear;
+  int? _lastActiveMonth;
 
   final List<String> _filters = const ['Daily', 'Weekly', 'Monthly', 'Yearly'];
-  final List<String> _months = const [
-    'January 2026', 'February 2026', 'March 2026', 'April 2026',
-    'May 2026', 'June 2026', 'July 2026', 'August 2026',
-    'September 2026', 'October 2026', 'November 2026', 'December 2026'
-  ];
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final now = AppStateScope.of(context).currentDateTime;
+    if (_selectedMonth == null) {
+      _selectedMonth = DateTime(now.year, now.month, 1);
+    } else if (_lastActiveYear != null &&
+        _lastActiveMonth != null &&
+        (_lastActiveYear != now.year || _lastActiveMonth != now.month) &&
+        _selectedMonth!.year == _lastActiveYear &&
+        _selectedMonth!.month == _lastActiveMonth) {
+      _selectedMonth = DateTime(now.year, now.month, 1);
+    }
+    _lastActiveYear = now.year;
+    _lastActiveMonth = now.month;
+  }
 
   @override
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
-    final targetMonth = _monthIndex + 1;
-    const targetYear = 2026;
+    final now = appState.currentDateTime;
+    final activeMonth = _selectedMonth ?? DateTime(now.year, now.month, 1);
+    final targetMonth = activeMonth.month;
+    final targetYear = activeMonth.year;
+    final canGoNext = targetYear < now.year ||
+        (targetYear == now.year && targetMonth < now.month);
+    final canGoPrev = targetYear > 2020 || targetMonth > 1;
 
     // Filter genuine expense transactions for the selected month
     final monthExpenses = appState.transactions.where((t) {
@@ -193,15 +213,22 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     IconButton(
-                      icon: const Icon(Icons.arrow_back_ios_new_rounded, color: AppTheme.textGrey, size: 16),
-                      onPressed: () {
-                        setState(() {
-                          if (_monthIndex > 0) _monthIndex--;
-                        });
-                      },
+                      icon: Icon(
+                        Icons.arrow_back_ios_new_rounded,
+                        color: canGoPrev ? AppTheme.textGrey : AppTheme.textDim,
+                        size: 16,
+                      ),
+                      onPressed: canGoPrev
+                          ? () {
+                              setState(() {
+                                _selectedMonth =
+                                    DateTime(targetYear, targetMonth - 1, 1);
+                              });
+                            }
+                          : null,
                     ),
                     Text(
-                      _months[_monthIndex],
+                      Budget.monthYearLabel(targetYear, targetMonth),
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 15,
@@ -209,12 +236,19 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                       ),
                     ),
                     IconButton(
-                      icon: const Icon(Icons.arrow_forward_ios_rounded, color: AppTheme.textGrey, size: 16),
-                      onPressed: () {
-                        setState(() {
-                          if (_monthIndex < _months.length - 1) _monthIndex++;
-                        });
-                      },
+                      icon: Icon(
+                        Icons.arrow_forward_ios_rounded,
+                        color: canGoNext ? AppTheme.textGrey : AppTheme.textDim,
+                        size: 16,
+                      ),
+                      onPressed: canGoNext
+                          ? () {
+                              setState(() {
+                                _selectedMonth =
+                                    DateTime(targetYear, targetMonth + 1, 1);
+                              });
+                            }
+                          : null,
                     ),
                   ],
                 ),

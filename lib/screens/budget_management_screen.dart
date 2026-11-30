@@ -3,17 +3,83 @@ import '../models/budget.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../models/transaction.dart';
+import '../utils/amount_validation.dart';
+import '../widgets/monthly_budget_summary_card.dart';
 
-/// Screen for managing monthly category budgets with live spending tracking.
+/// Screen for managing monthly category budgets with live spending tracking,
+/// month-to-month history viewing, and month-end budget savings summaries.
 class BudgetManagementScreen extends StatefulWidget {
-  const BudgetManagementScreen({super.key});
+  final int? initialYear;
+  final int? initialMonth;
+
+  const BudgetManagementScreen({
+    super.key,
+    this.initialYear,
+    this.initialMonth,
+  });
 
   @override
   State<BudgetManagementScreen> createState() => _BudgetManagementScreenState();
 }
 
 class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
-  void _openAddOrEditBudgetDialog({Budget? existingBudget}) {
+  int? _selectedYear;
+  int? _selectedMonth;
+  int? _lastActiveYear;
+  int? _lastActiveMonth;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final appState = AppStateScope.of(context);
+    final now = appState.currentDateTime;
+
+    if (_selectedYear == null || _selectedMonth == null) {
+      _selectedYear = widget.initialYear ?? now.year;
+      _selectedMonth = widget.initialMonth ?? now.month;
+    } else if (_lastActiveYear != null &&
+        _lastActiveMonth != null &&
+        (_lastActiveYear != now.year || _lastActiveMonth != now.month) &&
+        _selectedYear == _lastActiveYear &&
+        _selectedMonth == _lastActiveMonth) {
+      // Calendar rolled over while viewing the current month: follow into new month.
+      _selectedYear = now.year;
+      _selectedMonth = now.month;
+    }
+
+    _lastActiveYear = now.year;
+    _lastActiveMonth = now.month;
+  }
+
+  void _goToPreviousMonth() {
+    final y = _selectedYear!;
+    final m = _selectedMonth!;
+    if (y <= 2020 && m <= 1) return;
+    setState(() {
+      final prev = DateTime(y, m - 1, 1);
+      _selectedYear = prev.year;
+      _selectedMonth = prev.month;
+    });
+  }
+
+  void _goToNextMonth(DateTime currentNow) {
+    final y = _selectedYear!;
+    final m = _selectedMonth!;
+    if (y > currentNow.year || (y == currentNow.year && m >= currentNow.month)) {
+      return;
+    }
+    setState(() {
+      final next = DateTime(y, m + 1, 1);
+      _selectedYear = next.year;
+      _selectedMonth = next.month;
+    });
+  }
+
+  void _openAddOrEditBudgetDialog({
+    Budget? existingBudget,
+    required int targetYear,
+    required int targetMonth,
+  }) {
     final appState = AppStateScope.of(context);
     final isEditing = existingBudget != null;
 
@@ -22,11 +88,27 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
         .map((c) => c.name)
         .toList();
 
+    if (existingBudget != null &&
+        !categories.any((c) =>
+            Budget.normalizeCategory(c) ==
+            Budget.normalizeCategory(existingBudget.category))) {
+      categories.insert(0, existingBudget.category);
+    }
+
     String selectedCategory = existingBudget?.category ??
         (categories.isNotEmpty ? categories.first : 'Food & Drinks');
+    if (existingBudget != null) {
+      for (final c in categories) {
+        if (Budget.normalizeCategory(c) ==
+            Budget.normalizeCategory(existingBudget.category)) {
+          selectedCategory = c;
+          break;
+        }
+      }
+    }
     final amountController = TextEditingController(
       text: existingBudget != null
-          ? existingBudget.limitAmount.toStringAsFixed(0)
+          ? AmountValidation.formatEditableAmount(existingBudget.limitAmount)
           : '',
     );
 
@@ -164,6 +246,7 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
                       controller: amountController,
                       keyboardType: const TextInputType.numberWithOptions(
                           decimal: true),
+                      inputFormatters: const [AmountTextInputFormatter()],
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 18,
@@ -212,36 +295,50 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
                         flex: 2,
                         child: ElevatedButton(
                           onPressed: () async {
-                            final parsed =
-                                double.tryParse(amountController.text.trim()) ??
-                                    0.0;
-                            if (parsed <= 0) {
+                            final validation = AmountValidation.parseAndValidate(
+                              amountController.text,
+                              historicalAllowedAmount:
+                                  existingBudget?.limitAmount,
+                            );
+                            if (!validation.isValid) {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
+                                SnackBar(
+                                  content: Text(validation.errorMessage ??
                                       'Please enter a valid amount greater than ₹0'),
                                   backgroundColor: AppTheme.accentPink,
                                 ),
                               );
                               return;
                             }
+                            final parsed = validation.amount!;
+
+                            if (validation.requiresConfirmation) {
+                              final confirmed =
+                                  await AmountValidation.confirmLargeAmountIfNeeded(
+                                ctx,
+                                amount: parsed,
+                                itemLabel: 'monthly budget',
+                                historicalAllowedAmount:
+                                    existingBudget?.limitAmount,
+                              );
+                              if (!confirmed || !ctx.mounted) return;
+                            }
 
                             final messenger = ScaffoldMessenger.of(context);
                             Navigator.pop(ctx);
 
-                            final now = DateTime.now();
                             if (isEditing) {
                               await appState.updateBudget(
                                 existingBudget.copyWith(limitAmount: parsed),
                               );
                             } else {
                               final newBudget = Budget(
-                                id: 'b_${DateTime.now().millisecondsSinceEpoch}',
+                                id: 'b_${targetYear}_${targetMonth}_${appState.currentDateTime.millisecondsSinceEpoch}',
                                 category: selectedCategory,
                                 limitAmount: parsed,
                                 period: 'Monthly',
-                                year: now.year,
-                                month: now.month,
+                                year: targetYear,
+                                month: targetMonth,
                               );
                               await appState.addBudget(newBudget);
                             }
@@ -336,17 +433,31 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
   @override
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
-    final budgets = appState.budgets;
-    final transactions = appState.transactions;
+    final now = appState.currentDateTime;
+    final selectedYear = _selectedYear ?? now.year;
+    final selectedMonth = _selectedMonth ?? now.month;
+    final isCurrentMonth =
+        selectedYear == now.year && selectedMonth == now.month;
+    final canGoNext = !isCurrentMonth &&
+        (selectedYear < now.year ||
+            (selectedYear == now.year && selectedMonth < now.month));
+    final canGoPrev = selectedYear > 2020 || selectedMonth > 1;
 
-    double totalBudget = 0.0;
-    double totalSpent = 0.0;
-    for (final b in budgets) {
-      totalBudget += b.limitAmount;
-      totalSpent += b.calculateSpent(transactions);
-    }
-    final overallRemaining =
-        (totalBudget - totalSpent) < 0 ? 0.0 : (totalBudget - totalSpent);
+    final budgets = appState.budgetsForMonth(selectedYear, selectedMonth);
+    final transactions = appState.transactions;
+    final monthSummary =
+        appState.getMonthlyBudgetSummary(selectedYear, selectedMonth);
+    final prevMonthSummary = appState.previousMonthBudgetSummary;
+
+    final totalBudget = monthSummary.totalBudget;
+    final totalSpent = monthSummary.actualSpending;
+    final overallRemaining = monthSummary.remainingBudget;
+
+    final showMonthEndSummary = monthSummary.hasBudgets &&
+        (monthSummary.isLastDayOfMonth || !isCurrentMonth);
+    final showPreviousSummaryLink = isCurrentMonth &&
+        !showMonthEndSummary &&
+        prevMonthSummary.hasBudgets;
 
     return Scaffold(
       backgroundColor: const Color(0xFF040A0F),
@@ -367,11 +478,15 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
         ),
         centerTitle: true,
         actions: [
-          IconButton(
-            icon: const Icon(Icons.add_rounded,
-                color: AppTheme.primaryMint, size: 28),
-            onPressed: () => _openAddOrEditBudgetDialog(),
-          ),
+          if (isCurrentMonth)
+            IconButton(
+              icon: const Icon(Icons.add_rounded,
+                  color: AppTheme.primaryMint, size: 28),
+              onPressed: () => _openAddOrEditBudgetDialog(
+                targetYear: selectedYear,
+                targetMonth: selectedMonth,
+              ),
+            ),
         ],
       ),
       body: SafeArea(
@@ -402,16 +517,58 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Expanded(
-                          child: Text(
-                            'October 2026 Budget',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: AppTheme.textGrey,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
+                        Expanded(
+                          child: Row(
+                            children: [
+                              InkWell(
+                                key: const ValueKey('budget_prev_month_btn'),
+                                onTap: canGoPrev ? _goToPreviousMonth : null,
+                                borderRadius: BorderRadius.circular(8),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(2),
+                                  child: Icon(
+                                    Icons.chevron_left_rounded,
+                                    color: canGoPrev
+                                        ? AppTheme.primaryMint
+                                        : const Color(0xFF284852),
+                                    size: 20,
+                                  ),
+                                ),
+                              ),
+                              Flexible(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 4),
+                                  child: Text(
+                                    '${Budget.monthYearLabel(selectedYear, selectedMonth)} Budget',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: AppTheme.textGrey,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              InkWell(
+                                key: const ValueKey('budget_next_month_btn'),
+                                onTap: canGoNext
+                                    ? () => _goToNextMonth(now)
+                                    : null,
+                                borderRadius: BorderRadius.circular(8),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(2),
+                                  child: Icon(
+                                    Icons.chevron_right_rounded,
+                                    color: canGoNext
+                                        ? AppTheme.primaryMint
+                                        : const Color(0xFF284852),
+                                    size: 20,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -451,7 +608,7 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
                                 fit: BoxFit.scaleDown,
                                 alignment: Alignment.centerLeft,
                                 child: Text(
-                                  '₹${totalSpent.toStringAsFixed(0)}',
+                                  Budget.formatRupees(totalSpent),
                                   style: const TextStyle(
                                     color: Colors.white,
                                     fontSize: 22,
@@ -482,7 +639,7 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
                                 fit: BoxFit.scaleDown,
                                 alignment: Alignment.centerLeft,
                                 child: Text(
-                                  '₹${overallRemaining.toStringAsFixed(0)}',
+                                  Budget.formatRupees(overallRemaining),
                                   style: const TextStyle(
                                     color: AppTheme.primaryMint,
                                     fontSize: 22,
@@ -513,7 +670,7 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
                                 fit: BoxFit.scaleDown,
                                 alignment: Alignment.centerLeft,
                                 child: Text(
-                                  '₹${totalBudget.toStringAsFixed(0)}',
+                                  Budget.formatRupees(totalBudget),
                                   style: const TextStyle(
                                     color: Color(0xFFB0C4CB),
                                     fontSize: 20,
@@ -529,6 +686,68 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
                   ],
                 ),
               ),
+
+              if (showMonthEndSummary) ...[
+                const SizedBox(height: 16),
+                MonthlyBudgetSummaryCard(
+                  summary: monthSummary,
+                  availableBalance: appState.availableBalance,
+                  isCurrentMonth: isCurrentMonth,
+                ),
+              ] else if (showPreviousSummaryLink) ...[
+                const SizedBox(height: 14),
+                InkWell(
+                  key: const ValueKey('view_prev_month_summary_btn'),
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () {
+                    setState(() {
+                      _selectedYear = prevMonthSummary.year;
+                      _selectedMonth = prevMonthSummary.month;
+                    });
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 11),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF081B22),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: AppTheme.primaryMint.withValues(alpha: 0.25),
+                        width: 1,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.history_rounded,
+                            color: AppTheme.primaryMint, size: 18),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            '${Budget.monthYearLabel(prevMonthSummary.year, prevMonthSummary.month)} Summary: '
+                            '${prevMonthSummary.outcome == MonthlyBudgetOutcome.underBudget ? "Saved ${Budget.formatRupees(prevMonthSummary.budgetSavings)}" : prevMonthSummary.outcome == MonthlyBudgetOutcome.overBudget ? "Overspent ${Budget.formatRupees(prevMonthSummary.overspentAmount)}" : "Full budget used"}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        const Text(
+                          'View',
+                          style: TextStyle(
+                            color: AppTheme.primaryMint,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
 
               const SizedBox(height: 22),
 
@@ -548,24 +767,46 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  GestureDetector(
-                    onTap: () => _openAddOrEditBudgetDialog(),
-                    child: Row(
-                      children: const [
-                        Icon(Icons.add_circle_outline_rounded,
-                            color: AppTheme.primaryMint, size: 16),
-                        SizedBox(width: 4),
-                        Text(
-                          'Add Budget',
-                          style: TextStyle(
-                            color: AppTheme.primaryMint,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
+                  if (isCurrentMonth)
+                    GestureDetector(
+                      onTap: () => _openAddOrEditBudgetDialog(
+                        targetYear: selectedYear,
+                        targetMonth: selectedMonth,
+                      ),
+                      child: Row(
+                        children: const [
+                          Icon(Icons.add_circle_outline_rounded,
+                              color: AppTheme.primaryMint, size: 16),
+                          SizedBox(width: 4),
+                          Text(
+                            'Add Budget',
+                            style: TextStyle(
+                              color: AppTheme.primaryMint,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
+                        ],
+                      ),
+                    )
+                  else
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0E232B),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFF1E3842)),
+                      ),
+                      child: const Text(
+                        'Historical Record',
+                        style: TextStyle(
+                          color: AppTheme.textGrey,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
                         ),
-                      ],
+                      ),
                     ),
-                  ),
                 ],
               ),
 
@@ -577,21 +818,27 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
                   padding: const EdgeInsets.symmetric(vertical: 40),
                   alignment: Alignment.center,
                   child: Column(
-                    children: const [
-                      Icon(Icons.savings_outlined,
+                    children: [
+                      const Icon(Icons.savings_outlined,
                           color: Color(0xFF385560), size: 48),
-                      SizedBox(height: 12),
+                      const SizedBox(height: 12),
                       Text(
-                        'No category budgets set yet.',
-                        style: TextStyle(
+                        isCurrentMonth
+                            ? 'No category budgets set yet.'
+                            : 'No budgets recorded for ${Budget.monthYearLabel(selectedYear, selectedMonth)}.',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
                             color: AppTheme.textGrey,
                             fontSize: 15,
                             fontWeight: FontWeight.w600),
                       ),
-                      SizedBox(height: 4),
+                      const SizedBox(height: 4),
                       Text(
-                        'Tap "Add Budget" to track your limits.',
-                        style: TextStyle(
+                        isCurrentMonth
+                            ? 'Tap "Add Budget" to track your limits.'
+                            : 'Switch months above to inspect another period.',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
                             color: Color(0xFF556980), fontSize: 12),
                       ),
                     ],
@@ -667,8 +914,8 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
                                     const SizedBox(height: 2),
                                     Text(
                                       isOverspent
-                                          ? 'Exceeded by ₹${(spent - b.limitAmount).toStringAsFixed(0)}'
-                                          : '₹${remaining.toStringAsFixed(0)} left of ₹${b.limitAmount.toStringAsFixed(0)}',
+                                          ? 'Exceeded by ${Budget.formatRupees(spent - b.limitAmount)}'
+                                          : '${Budget.formatRupees(remaining)} left of ${Budget.formatRupees(b.limitAmount)}',
                                       style: TextStyle(
                                         color: isOverspent
                                             ? AppTheme.accentPink
@@ -682,17 +929,22 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
                                   ],
                                 ),
                               ),
-                              IconButton(
-                                icon: const Icon(Icons.edit_outlined,
-                                    color: Color(0xFF7E97A0), size: 18),
-                                onPressed: () =>
-                                    _openAddOrEditBudgetDialog(existingBudget: b),
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.delete_outline_rounded,
-                                    color: Color(0xFF7E97A0), size: 18),
-                                onPressed: () => _confirmDeleteBudget(b),
-                              ),
+                              if (isCurrentMonth) ...[
+                                IconButton(
+                                  icon: const Icon(Icons.edit_outlined,
+                                      color: Color(0xFF7E97A0), size: 18),
+                                  onPressed: () => _openAddOrEditBudgetDialog(
+                                    existingBudget: b,
+                                    targetYear: selectedYear,
+                                    targetMonth: selectedMonth,
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.delete_outline_rounded,
+                                      color: Color(0xFF7E97A0), size: 18),
+                                  onPressed: () => _confirmDeleteBudget(b),
+                                ),
+                              ],
                             ],
                           ),
                           const SizedBox(height: 12),
@@ -713,7 +965,7 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               Text(
-                                '₹${spent.toStringAsFixed(0)} spent',
+                                '${Budget.formatRupees(spent)} spent',
                                 style: const TextStyle(
                                   color: Color(0xFF7E97A0),
                                   fontSize: 11,

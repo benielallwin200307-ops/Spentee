@@ -42,9 +42,16 @@ class NotificationService {
       FlutterLocalNotificationsPlugin();
   bool _initialised = false;
   bool get isInitialised => _initialised;
+  bool get shouldRunReschedule => _initialised || onRescheduleForTesting != null;
 
   Future<void>? _initFuture;
   bool _preventAutoInitForTesting = false;
+
+  @visibleForTesting
+  void Function(String categoryName, int percent)? onBudgetAlertForTesting;
+
+  @visibleForTesting
+  VoidCallback? onRescheduleForTesting;
 
   @visibleForTesting
   void setInitialisedForTesting([bool val = false, bool preventAutoInit = true]) {
@@ -629,6 +636,7 @@ class NotificationService {
     required String categoryName,
     required int percent,
   }) async {
+    onBudgetAlertForTesting?.call(categoryName, percent);
     final ready = await _ensureInitialised();
     if (!ready) {
       debugPrint('NotificationService: Cannot show budget alert - initialization incomplete');
@@ -693,6 +701,7 @@ class NotificationService {
     RoastIntensity intensity = RoastIntensity.savage,
     List<String> recentRoastIds = const [],
   }) async {
+    onRescheduleForTesting?.call();
     final ready = await _ensureInitialised();
     if (!ready) {
       debugPrint('NotificationService: Cannot rescheduleAll - initialization incomplete');

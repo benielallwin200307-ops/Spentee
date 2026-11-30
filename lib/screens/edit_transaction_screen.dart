@@ -3,6 +3,7 @@ import '../theme/app_theme.dart';
 import '../models/transaction.dart';
 import '../state/app_state.dart';
 import '../utils/date_restriction.dart';
+import '../utils/amount_validation.dart';
 import '../models/category_model.dart';
 import '../widgets/spentee_loading.dart';
 import '../widgets/insufficient_balance_dialog.dart';
@@ -30,6 +31,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   late DateTime _selectedDate;
   late TimeOfDay _selectedTime;
   bool _isSaving = false;
+  late bool _isDebtOrRepayment;
+  late bool _isTitleCategoryDerived;
+  bool _resolvedFromScope = false;
 
   static const List<String> _accountOptions = [
     'Primary Bank Account',
@@ -129,12 +133,15 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   void initState() {
     super.initState();
     final tx = widget.transaction;
+    _isDebtOrRepayment = tx.isDebtOrRepayment ||
+        (tx.debtId != null && tx.debtId!.isNotEmpty);
+    _isTitleCategoryDerived = tx.title.trim().isEmpty ||
+        tx.title.trim().toLowerCase() == tx.category.trim().toLowerCase();
+
     _titleController = TextEditingController(text: tx.title);
-    final formattedInitialAmount =
-        tx.amount.truncateToDouble() == tx.amount
-            ? tx.amount.toInt().toString()
-            : tx.amount.toString();
-    _amountController = TextEditingController(text: formattedInitialAmount);
+    _amountController = TextEditingController(
+      text: AmountValidation.formatEditableAmount(tx.amount),
+    );
     _noteController = TextEditingController(text: tx.note);
 
     _selectedType = tx.type;
@@ -145,6 +152,19 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
 
     // Resolve initial category option
     _selectedCategory = _resolveCategory(tx.category, tx.type);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_resolvedFromScope) {
+      _resolvedFromScope = true;
+      if (!_isDebtOrRepayment) {
+        final appState = AppStateScope.of(context);
+        _selectedCategory =
+            _resolveCategory(_selectedCategory.name, _selectedType, appState);
+      }
+    }
   }
 
   CategoryItem _resolveCategory(String name, TransactionType type,
@@ -206,7 +226,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   }
 
   void _onTypeChanged(TransactionType newType) {
-    if (_selectedType == newType) return;
+    if (_isDebtOrRepayment || _selectedType == newType) return;
     final appState = AppStateScope.of(context);
     setState(() {
       _selectedType = newType;
@@ -217,6 +237,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
           _selectedCategory.name.toLowerCase().trim());
       if (!exists && newCats.isNotEmpty) {
         _selectedCategory = newCats.first;
+      }
+      if (_isTitleCategoryDerived) {
+        _titleController.text = _selectedCategory.name;
       }
     });
   }
@@ -342,6 +365,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                         onTap: () {
                           setState(() {
                             _selectedCategory = cat;
+                            if (_isTitleCategoryDerived) {
+                              _titleController.text = cat.name;
+                            }
                           });
                           Navigator.pop(ctx);
                         },
@@ -520,32 +546,59 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     );
   }
 
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFF2A101C),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        content: Row(
+          children: [
+            const Icon(Icons.error_outline_rounded,
+                color: AppTheme.accentPink, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                message,
+                style: const TextStyle(
+                    color: Colors.white, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _debtTypeLabel(TransactionType type) {
+    switch (type) {
+      case TransactionType.lent:
+        return 'Money Lent';
+      case TransactionType.borrowed:
+        return 'Money Borrowed';
+      case TransactionType.repaymentReceived:
+        return 'Repayment Received';
+      case TransactionType.repaymentMade:
+        return 'Repayment Made';
+      default:
+        return 'Transaction';
+    }
+  }
+
   Future<void> _onSaveChanges() async {
     if (_isSaving) return;
 
-    final parsedAmount = double.tryParse(_amountController.text.trim()) ?? 0.0;
-    if (parsedAmount <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: const Color(0xFF2A101C),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          content: const Row(
-            children: [
-              Icon(Icons.error_outline_rounded, color: AppTheme.accentPink, size: 20),
-              SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Please enter a valid amount greater than ₹0!',
-                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
+    final validation = AmountValidation.parseAndValidate(
+      _amountController.text,
+      historicalAllowedAmount: widget.transaction.amount,
+    );
+    if (!validation.isValid) {
+      _showError(validation.errorMessage ??
+          'Please enter a valid amount greater than ₹0!');
       return;
     }
+    final parsedAmount = validation.amount!;
 
     // Combine date and time
     final combinedDate = DateTime(
@@ -557,25 +610,8 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     );
 
     if (DateRestriction.isFuture(combinedDate)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: const Color(0xFF2A101C),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          content: const Row(
-            children: [
-              Icon(Icons.error_outline_rounded, color: AppTheme.accentPink, size: 20),
-              SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Transaction date cannot be in the future! Please select today or an earlier date.',
-                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
+      _showError(
+          'Transaction date cannot be in the future! Please select today or an earlier date.');
       return;
     }
 
@@ -583,33 +619,26 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
         !Transaction.isInvestmentCategory(_selectedCategory.name);
 
     if (isOwnAccount && _sourceAccount == _destinationAccount) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: const Color(0xFF2A101C),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          content: const Row(
-            children: [
-              Icon(Icons.error_outline_rounded, color: AppTheme.accentPink, size: 20),
-              SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Source and destination accounts must be different!',
-                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
+      _showError('Source and destination accounts must be different!');
       return;
     }
 
     final appState = AppStateScope.of(context);
 
-    // Revalidate available balance for expenses accounting for the original transaction
-    if (_selectedType == TransactionType.expense) {
-      if (!appState.canAffordExpense(parsedAmount, excludeTransactionId: widget.transaction.id)) {
+    final bool willBeInvestment = _selectedType == TransactionType.transfer &&
+        Transaction.isInvestmentCategory(_selectedCategory.name);
+    final bool willBeCashOutflow = _selectedType == TransactionType.expense ||
+        willBeInvestment ||
+        _selectedType == TransactionType.lent ||
+        _selectedType == TransactionType.repaymentMade;
+
+    // Revalidate available balance for cash outflows accounting for the original transaction
+    if (willBeCashOutflow &&
+        (_selectedType == TransactionType.expense ||
+            willBeInvestment ||
+            _selectedType == TransactionType.lent)) {
+      if (!appState.canAffordOutflow(parsedAmount,
+          excludeTransactionId: widget.transaction.id)) {
         final effectiveBal = appState.getEffectiveAvailableBalance(
           excludeTransactionId: widget.transaction.id,
         );
@@ -617,9 +646,24 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
           context,
           availableBalance: effectiveBal,
           expenseAmount: parsedAmount,
+          amountLabel: willBeInvestment
+              ? 'Investment Amount'
+              : (_selectedType == TransactionType.lent
+                  ? 'Lending Amount'
+                  : 'Expense Amount'),
         );
         return;
       }
+    }
+
+    if (validation.requiresConfirmation) {
+      final confirmed = await AmountValidation.confirmLargeAmountIfNeeded(
+        context,
+        amount: parsedAmount,
+        itemLabel: 'transaction',
+        historicalAllowedAmount: widget.transaction.amount,
+      );
+      if (!confirmed || !mounted) return;
     }
 
     setState(() {
@@ -627,21 +671,30 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     });
 
     try {
+      final effectiveCategory =
+          _isDebtOrRepayment ? widget.transaction.category : _selectedCategory.name;
       final rawTitle = _titleController.text.trim();
-      final updatedTitle = rawTitle.isNotEmpty ? rawTitle : _selectedCategory.name;
+      final updatedTitle =
+          rawTitle.isNotEmpty ? rawTitle : effectiveCategory;
 
       final updatedTx = widget.transaction.copyWith(
         title: updatedTitle,
         amount: parsedAmount,
-        type: _selectedType,
-        category: _selectedCategory.name,
-        icon: _selectedCategory.icon,
-        categoryColor: _selectedCategory.color,
+        type: _isDebtOrRepayment ? widget.transaction.type : _selectedType,
+        category: effectiveCategory,
+        icon: _isDebtOrRepayment
+            ? widget.transaction.icon
+            : _selectedCategory.icon,
+        categoryColor: _isDebtOrRepayment
+            ? widget.transaction.categoryColor
+            : _selectedCategory.color,
         date: combinedDate,
         note: _noteController.text.trim(),
         sourceAccount:
             _selectedType == TransactionType.transfer ? _sourceAccount : null,
+        clearSourceAccount: _selectedType != TransactionType.transfer,
         destinationAccount: isOwnAccount ? _destinationAccount : null,
+        clearDestinationAccount: !isOwnAccount,
       );
 
       final success = await appState.updateTransaction(
@@ -652,6 +705,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       if (!mounted) return;
 
       if (success) {
+        setState(() {
+          _isSaving = false;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: const Color(0xFF0D2526),
@@ -676,8 +732,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
         setState(() {
           _isSaving = false;
         });
-        if (_selectedType == TransactionType.expense &&
-            !appState.canAffordExpense(parsedAmount, excludeTransactionId: widget.transaction.id)) {
+        if (willBeCashOutflow &&
+            !appState.canAffordOutflow(parsedAmount,
+                excludeTransactionId: widget.transaction.id)) {
           final effectiveBal = appState.getEffectiveAvailableBalance(
             excludeTransactionId: widget.transaction.id,
           );
@@ -685,14 +742,17 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
             context,
             availableBalance: effectiveBal,
             expenseAmount: parsedAmount,
+            amountLabel: willBeInvestment
+                ? 'Investment Amount'
+                : (_selectedType == TransactionType.lent
+                    ? 'Lending Amount'
+                    : 'Expense Amount'),
           );
         } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              backgroundColor: Color(0xFF2A101C),
-              behavior: SnackBarBehavior.floating,
-              content: Text('Failed to update transaction.'),
-            ),
+          _showError(
+            _isDebtOrRepayment
+                ? 'Amount conflicts with linked debt principal or repayments.'
+                : 'Failed to update transaction.',
           );
         }
       }
@@ -701,13 +761,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
         setState(() {
           _isSaving = false;
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: const Color(0xFF2A101C),
-            behavior: SnackBarBehavior.floating,
-            content: Text('Error saving changes: $e', style: const TextStyle(color: Colors.white)),
-          ),
-        );
+        _showError('Error saving changes: $e');
       }
     }
   }
@@ -754,22 +808,63 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Type selector pills (Expense, Income, Transfer)
-                    Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0B1920),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: const Color(0xFF142F38), width: 1.2),
+                    // Type selector pills (locked for debt & repayment records)
+                    if (_isDebtOrRepayment)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0B1920),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: const Color(0xFF1A434E), width: 1.2),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.lock_outline_rounded,
+                                color: AppTheme.primaryMint, size: 18),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${_debtTypeLabel(_selectedType)} (Type Locked)',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  const Text(
+                                    'Debt and repayment transactions cannot be converted to Expense, Income, or Transfer.',
+                                    style: TextStyle(
+                                      color: AppTheme.textGrey,
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    else
+                      Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0B1920),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: const Color(0xFF142F38), width: 1.2),
+                        ),
+                        child: Row(
+                          children: [
+                            _buildTypeTab('Expense', TransactionType.expense, AppTheme.accentPink),
+                            _buildTypeTab('Income', TransactionType.income, AppTheme.primaryMint),
+                            _buildTypeTab('Transfer', TransactionType.transfer, AppTheme.accentBlue),
+                          ],
+                        ),
                       ),
-                      child: Row(
-                        children: [
-                          _buildTypeTab('Expense', TransactionType.expense, AppTheme.accentPink),
-                          _buildTypeTab('Income', TransactionType.income, AppTheme.primaryMint),
-                          _buildTypeTab('Transfer', TransactionType.transfer, AppTheme.accentBlue),
-                        ],
-                      ),
-                    ),
 
                     const SizedBox(height: 20),
 
@@ -797,6 +892,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                             child: TextField(
                               controller: _amountController,
                               keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              inputFormatters: const [AmountTextInputFormatter()],
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 24,
@@ -826,6 +922,12 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                       ),
                       child: TextField(
                         controller: _titleController,
+                        onChanged: (val) {
+                          final trimmed = val.trim().toLowerCase();
+                          final catName = _selectedCategory.name.trim().toLowerCase();
+                          _isTitleCategoryDerived =
+                              trimmed.isEmpty || trimmed == catName;
+                        },
                         style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
                         decoration: const InputDecoration(
                           border: InputBorder.none,
@@ -840,7 +942,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                     // Category Selector
                     _buildInputLabel('Category'),
                     GestureDetector(
-                      onTap: () => _showCategoryPicker(appState),
+                      onTap: _isDebtOrRepayment ? null : () => _showCategoryPicker(appState),
                       behavior: HitTestBehavior.opaque,
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -875,10 +977,12 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                                 ),
                               ),
                             ),
-                            const Icon(
-                              Icons.keyboard_arrow_down_rounded,
+                            Icon(
+                              _isDebtOrRepayment
+                                  ? Icons.lock_outline_rounded
+                                  : Icons.keyboard_arrow_down_rounded,
                               color: AppTheme.textGrey,
-                              size: 22,
+                              size: _isDebtOrRepayment ? 18 : 22,
                             ),
                           ],
                         ),

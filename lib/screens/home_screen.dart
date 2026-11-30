@@ -9,6 +9,9 @@ import 'roast_screen.dart';
 import 'lent_borrowed_screen.dart';
 import 'edit_transaction_screen.dart';
 import '../widgets/transaction_details_modal.dart';
+import '../widgets/monthly_budget_summary_card.dart';
+import '../models/budget.dart';
+import 'budget_management_screen.dart';
 import '../ads/adaptive_banner_ad_widget.dart';
 import '../ads/ad_ids.dart';
 
@@ -115,6 +118,12 @@ class HomeScreen extends StatelessWidget {
 
     // Show only the 3 most recent transactions on home
     final recentTxs = appState.transactions.take(3).toList();
+    final monthSummary = appState.currentMonthBudgetSummary;
+    final prevMonthSummary = appState.previousMonthBudgetSummary;
+    final showMonthEndSummary =
+        monthSummary.isLastDayOfMonth && monthSummary.hasBudgets;
+    final showPrevMonthSummaryShortcut =
+        !showMonthEndSummary && prevMonthSummary.hasBudgets;
 
     return Scaffold(
       backgroundColor: AppTheme.bgDark,
@@ -410,6 +419,37 @@ class HomeScreen extends StatelessWidget {
                     ],
                   ),
                 ),
+
+                if (showMonthEndSummary) ...[
+                  const SizedBox(height: 16),
+                  MonthlyBudgetSummaryCard(
+                    summary: monthSummary,
+                    availableBalance: availBal,
+                    isCurrentMonth: true,
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const BudgetManagementScreen(),
+                        ),
+                      );
+                    },
+                  ),
+                ] else if (showPrevMonthSummaryShortcut) ...[
+                  const SizedBox(height: 14),
+                  _PreviousMonthSummaryStrip(
+                    summary: prevMonthSummary,
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => BudgetManagementScreen(
+                            initialYear: prevMonthSummary.year,
+                            initialMonth: prevMonthSummary.month,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
 
                 const SizedBox(height: 22),
 
@@ -835,6 +875,107 @@ class GestureMapOption extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _PreviousMonthSummaryStrip extends StatelessWidget {
+  final MonthlyBudgetSummary summary;
+  final VoidCallback onTap;
+
+  const _PreviousMonthSummaryStrip({
+    required this.summary,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final Color accentColor;
+    final String summaryText;
+    switch (summary.outcome) {
+      case MonthlyBudgetOutcome.underBudget:
+        accentColor = AppTheme.primaryMint;
+        summaryText =
+            'Saved ${Budget.formatRupees(summary.budgetSavings)} under budget';
+        break;
+      case MonthlyBudgetOutcome.overBudget:
+        accentColor = AppTheme.accentPink;
+        summaryText =
+            'Exceeded budget by ${Budget.formatRupees(summary.overspentAmount)}';
+        break;
+      case MonthlyBudgetOutcome.exactBudget:
+        accentColor = AppTheme.accentCyan;
+        summaryText =
+            'Used full ${Budget.formatRupees(summary.totalBudget)} budget';
+        break;
+    }
+
+    return SpenteeCard(
+      onTap: onTap,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      borderRadius: 16,
+      backgroundColor: const Color(0xFF081D24),
+      border: Border.all(
+        color: accentColor.withValues(alpha: 0.3),
+        width: 1,
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: accentColor.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(Icons.history_rounded, color: accentColor, size: 18),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${Budget.monthYearLabel(summary.year, summary.month)} Summary',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  summaryText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: accentColor,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          const Text(
+            'View',
+            style: TextStyle(
+              color: AppTheme.primaryMint,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(width: 4),
+          const Icon(
+            Icons.arrow_forward_ios_rounded,
+            color: AppTheme.textGrey,
+            size: 12,
+          ),
+        ],
       ),
     );
   }

@@ -7,15 +7,25 @@ import '../theme/app_theme.dart';
 class DateRestriction {
   DateRestriction._();
 
+  static DateTime Function()? _nowProvider;
+
+  /// Optional test hook to override current local time cleanly.
+  @visibleForTesting
+  static void setNowProviderForTesting(DateTime Function()? provider) {
+    _nowProvider = provider;
+  }
+
+  static DateTime get _now => _nowProvider?.call() ?? DateTime.now();
+
   /// Normalized local today (year, month, day at 00:00:00) using device timezone.
   static DateTime get localToday {
-    final now = DateTime.now();
+    final now = _now;
     return DateTime(now.year, now.month, now.day);
   }
 
   /// Normalized local end of today (year, month, day at 23:59:59.999).
   static DateTime get localEndOfToday {
-    final now = DateTime.now();
+    final now = _now;
     return DateTime(now.year, now.month, now.day, 23, 59, 59, 999);
   }
 
@@ -35,7 +45,7 @@ class DateRestriction {
 
   /// Checks whether a year and month is after the current month.
   static bool isMonthInFuture(int year, int month) {
-    final now = DateTime.now();
+    final now = _now;
     if (year > now.year) return true;
     if (year == now.year && month > now.month) return true;
     return false;
@@ -43,7 +53,7 @@ class DateRestriction {
 
   /// Restricts a month to not exceed the current device month.
   static DateTime clampToCurrentMonth(DateTime monthDate) {
-    final now = DateTime.now();
+    final now = _now;
     final currentMonthStart = DateTime(now.year, now.month, 1);
     if (monthDate.isAfter(currentMonthStart)) {
       return currentMonthStart;

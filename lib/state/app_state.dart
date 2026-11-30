@@ -16,22 +16,69 @@ import '../services/sync_service.dart';
 import '../services/notification_service.dart';
 // ignore_for_file: depend_on_referenced_packages
 import '../utils/date_restriction.dart';
+import '../utils/amount_validation.dart';
 
 /// Central state manager with persistent user profile and theme preferences.
 class AppState extends ChangeNotifier {
-  // Main Balance: reflects actual money available after income, expenses,
-  // investments, lending, borrowing, and repayments.
+  DateTime Function()? _customNowProvider;
+  DateTime _nowProvider() => _customNowProvider?.call() ?? DateTime.now();
+  Directory? _storageDirOverrideForTesting;
+
+  /// Current local date/time used by state calculations (overridable in tests).
+  DateTime get currentDateTime => _nowProvider();
+
+  int _lastObservedYear = DateTime.now().year;
+  int _lastObservedMonth = DateTime.now().month;
+  int _lastObservedDay = DateTime.now().day;
+
+  @visibleForTesting
+  void setNowProviderForTesting(DateTime Function()? provider) {
+    _customNowProvider = provider;
+    final now = _nowProvider();
+    _lastObservedYear = now.year;
+    _lastObservedMonth = now.month;
+    _lastObservedDay = now.day;
+  }
+
+  bool _isFutureDate(DateTime date) {
+    if (_customNowProvider == null) {
+      return DateRestriction.isFuture(date);
+    }
+    final now = _nowProvider();
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(date.year, date.month, date.day);
+    return target.isAfter(today);
+  }
+
+  @visibleForTesting
+  void setStorageDirOverrideForTesting(Directory? dir) {
+    _storageDirOverrideForTesting = dir;
+  }
+
+  // Main Balance: reflects opening balance + actual money flow after income,
+  // expenses, investments, lending, borrowing, and repayments.
+  double _openingBalance = 0.0;
+  double get openingBalance => _openingBalance;
+  DateTime? _openingBalanceUpdatedAt;
+
   double _balance = 0.0;
   double get balance => _balance;
 
-  /// Spendable cash in hand (equals Main Balance, reflecting all debt inflows and outflows).
+  /// Spendable cash in hand (equals Main Balance, reflecting opening balance and all debt inflows/outflows).
   double get availableBalance => _balance;
 
   /// Net Worth = Main Balance + Money to Collect − Money to Repay
   double get netWorth =>
       _balance + totalLentOutstanding - totalBorrowedOutstanding;
 
-  /// Returns the effective spendable balance available for a new or edited expense.
+  double _txCashDelta(Transaction tx) {
+    if (tx.isDeleted) return 0.0;
+    if (tx.isCashOutflow) return -tx.amount;
+    if (tx.isCashInflow) return tx.amount;
+    return 0.0;
+  }
+
+  /// Returns the effective spendable balance available for a new or edited outflow.
   /// If [excludeTransactionId] is provided, any cash effect of that existing transaction is
   /// temporarily reverted so the user can re-spend funds freed up by modifying it.
   double getEffectiveAvailableBalance({String? excludeTransactionId}) {
@@ -40,21 +87,38 @@ class AppState extends ChangeNotifier {
     }
     final idx = _transactions.indexWhere((t) => t.id == excludeTransactionId);
     if (idx < 0) return _balance;
-    final oldTx = _transactions[idx];
-    if (oldTx.isCashOutflow) {
-      return _balance + oldTx.amount;
-    } else if (oldTx.isCashInflow) {
-      return _balance - oldTx.amount;
-    }
-    return _balance;
+    return _balance - _txCashDelta(_transactions[idx]);
+  }
+
+  /// Checks whether a cash outflow (expense, investment transfer, or lending) of
+  /// [amount] can be afforded.
+  bool canAffordOutflow(double amount, {String? excludeTransactionId}) {
+    if (!amount.isFinite || amount <= 0) return false;
+    final effectiveBal =
+        getEffectiveAvailableBalance(excludeTransactionId: excludeTransactionId);
+    return amount <= effectiveBal + 0.000001;
   }
 
   /// Checks whether an expense of [amount] can be afforded.
   /// An expense is allowed if and only if [amount] > 0 and [amount] <= effective available balance.
-  bool canAffordExpense(double amount, {String? excludeTransactionId}) {
-    if (amount <= 0) return false;
-    final effectiveBal = getEffectiveAvailableBalance(excludeTransactionId: excludeTransactionId);
-    return amount <= effectiveBal + 0.000001;
+  bool canAffordExpense(double amount, {String? excludeTransactionId}) =>
+      canAffordOutflow(amount, excludeTransactionId: excludeTransactionId);
+
+  /// Updates the user's opening balance and deterministically recalculates
+  /// the available balance without touching historical transactions.
+  Future<bool> setOpeningBalance(double amount) async {
+    if (!AmountValidation.isValidAmountValue(amount, allowZero: true)) {
+      return false;
+    }
+    _openingBalance = amount;
+    _openingBalanceUpdatedAt = _nowProvider();
+    _recalculateBalance();
+    refreshRoast();
+    rescheduleNotifications();
+    notifyListeners();
+    await saveTransactionsToStorage();
+    await saveToStorage();
+    return true;
   }
 
 
@@ -97,8 +161,11 @@ class AppState extends ChangeNotifier {
           _isAuthenticated = false;
           _userUid = '';
           _transactions.clear();
+          _openingBalance = 0.0;
+          _openingBalanceUpdatedAt = null;
           _balance = 0.0;
           _budgets.clear();
+          _initializedBudgetMonths.clear();
           _savingsGoals.clear();
           _debts.clear();
           _resetCategoriesToDefaults();
@@ -126,6 +193,7 @@ class AppState extends ChangeNotifier {
             await loadSavingsGoalsFromStorage();
             await loadDebtsFromStorage();
             await loadCategoriesFromStorage();
+            await ensureMonthlyBudgetsInitialized();
             refreshRoast();
             notifyListeners();
           }
@@ -175,12 +243,19 @@ class AppState extends ChangeNotifier {
       saveTransactionsToStorage();
     };
 
-    sync.onBudgetsChanged = (remoteBudgets) {
+    sync.onBudgetsChanged = (remoteBudgets) async {
       final budgetMap = <String, Budget>{};
       for (final b in _budgets) {
         budgetMap[b.id] = b;
       }
+      bool cyclesUpdated = false;
       for (final remote in remoteBudgets) {
+        if (remote.isDeleted) {
+          final key = Budget.monthKey(remote.year, remote.month);
+          if (_initializedBudgetMonths.add(key)) {
+            cyclesUpdated = true;
+          }
+        }
         final local = budgetMap[remote.id];
         if (local == null || remote.updatedAt.isAfter(local.updatedAt) || remote.updatedAt.isAtSameMomentAs(local.updatedAt)) {
           budgetMap[remote.id] = remote;
@@ -188,10 +263,20 @@ class AppState extends ChangeNotifier {
       }
       _budgets.clear();
       _budgets.addAll(budgetMap.values.where((b) => !b.isDeleted));
+      _deduplicateBudgets();
+      for (final b in _budgets) {
+        if (_initializedBudgetMonths.add(Budget.monthKey(b.year, b.month))) {
+          cyclesUpdated = true;
+        }
+      }
+      if (cyclesUpdated) {
+        await saveBudgetCyclesToStorage();
+      }
+      await ensureMonthlyBudgetsInitialized();
       refreshRoast();
       rescheduleNotifications();
       notifyListeners();
-      saveBudgetsToStorage();
+      await saveBudgetsToStorage();
     };
 
     sync.onSavingsGoalsChanged = (remoteGoals) {
@@ -317,6 +402,7 @@ class AppState extends ChangeNotifier {
 
     sync.onProfileChanged = (profileData) {
       bool changed = false;
+      bool balanceChanged = false;
       if (profileData['selectedMascot'] != null && profileData['selectedMascot'] != _selectedMascot) {
         _selectedMascot = profileData['selectedMascot'];
         _userGender = _selectedMascot;
@@ -333,6 +419,28 @@ class AppState extends ChangeNotifier {
       if (profileData['userName'] != null && (profileData['userName'] as String).isNotEmpty && profileData['userName'] != _userName) {
         _userName = profileData['userName'];
         changed = true;
+      }
+      if (profileData['openingBalance'] is num) {
+        final remoteOpening = (profileData['openingBalance'] as num).toDouble();
+        final remoteUpdatedAtStr = profileData['openingBalanceUpdatedAt'] as String?;
+        final remoteUpdatedAt = remoteUpdatedAtStr != null
+            ? DateTime.tryParse(remoteUpdatedAtStr)
+            : null;
+        final shouldApply = remoteOpening.isFinite &&
+            remoteUpdatedAt != null &&
+            (_openingBalanceUpdatedAt == null ||
+                remoteUpdatedAt.isAfter(_openingBalanceUpdatedAt!));
+        if (shouldApply && (remoteOpening - _openingBalance).abs() > 1e-6) {
+          _openingBalance = remoteOpening;
+          _openingBalanceUpdatedAt = remoteUpdatedAt;
+          _recalculateBalance();
+          changed = true;
+          balanceChanged = true;
+        }
+      }
+      if (balanceChanged) {
+        refreshRoast();
+        saveTransactionsToStorage();
       }
       if (changed) {
         notifyListeners();
@@ -367,6 +475,10 @@ class AppState extends ChangeNotifier {
           'selectedLanguage': _selectedLanguage,
           'displayTheme': _displayTheme,
           'notificationTime': _notificationTime,
+          if (_openingBalanceUpdatedAt != null) ...{
+            'openingBalance': _openingBalance,
+            'openingBalanceUpdatedAt': _openingBalanceUpdatedAt!.toIso8601String(),
+          },
           'updatedAt': DateTime.now().toIso8601String(),
         },
       );
@@ -392,15 +504,11 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// Recalculate balance from all transactions deterministically.
+  /// Recalculate balance from opening balance and active transactions deterministically.
   void _recalculateBalance() {
-    double bal = 0.0;
+    double bal = _openingBalance;
     for (final tx in _transactions) {
-      if (tx.isCashOutflow) {
-        bal -= tx.amount;
-      } else if (tx.isCashInflow) {
-        bal += tx.amount;
-      }
+      bal += _txCashDelta(tx);
     }
     _balance = bal;
   }
@@ -467,6 +575,7 @@ class AppState extends ChangeNotifier {
     await loadSavingsGoalsFromStorage();
     await loadDebtsFromStorage();
     await loadCategoriesFromStorage();
+    await ensureMonthlyBudgetsInitialized();
     refreshRoast();
     notifyListeners();
     await saveToStorage();
@@ -507,8 +616,11 @@ class AppState extends ChangeNotifier {
     _isAuthenticated = false;
     _userUid = '';
     _transactions.clear();
+    _openingBalance = 0.0;
+    _openingBalanceUpdatedAt = null;
     _balance = 0.0;
     _budgets.clear();
+    _initializedBudgetMonths.clear();
     _savingsGoals.clear();
     _debts.clear();
     _resetCategoriesToDefaults();
@@ -549,8 +661,11 @@ class AppState extends ChangeNotifier {
     _userName = 'User';
     _userEmail = '';
     _transactions.clear();
+    _openingBalance = 0.0;
+    _openingBalanceUpdatedAt = null;
     _balance = 0.0;
     _budgets.clear();
+    _initializedBudgetMonths.clear();
     _savingsGoals.clear();
     _debts.clear();
     _resetCategoriesToDefaults();
@@ -574,6 +689,8 @@ class AppState extends ChangeNotifier {
         'spentee_transactions_$uid.json.bak',
         'spentee_budgets_$uid.json',
         'spentee_budgets_$uid.json.bak',
+        'spentee_budget_cycles_$uid.json',
+        'spentee_budget_cycles_$uid.json.bak',
         'spentee_savings_goals_$uid.json',
         'spentee_savings_goals_$uid.json.bak',
         'spentee_debts_$uid.json',
@@ -599,6 +716,12 @@ class AppState extends ChangeNotifier {
 
   Future<File?> _getStorageFile() async {
     try {
+      if (_storageDirOverrideForTesting != null) {
+        if (!await _storageDirOverrideForTesting!.exists()) {
+          await _storageDirOverrideForTesting!.create(recursive: true);
+        }
+        return File('${_storageDirOverrideForTesting!.path}/user_profile.json');
+      }
       // Primary Android path
       final androidFiles = Directory('/data/user/0/com.spentee.spentee/files');
       if (await androidFiles.exists()) {
@@ -651,6 +774,10 @@ class AppState extends ChangeNotifier {
           'selectedLanguage': _selectedLanguage,
           'displayTheme': _displayTheme,
           'notificationTime': _notificationTime,
+          if (_openingBalanceUpdatedAt != null) ...{
+            'openingBalance': _openingBalance,
+            'openingBalanceUpdatedAt': _openingBalanceUpdatedAt!.toIso8601String(),
+          },
           'updatedAt': DateTime.now().toIso8601String(),
         });
       }
@@ -729,7 +856,14 @@ class AppState extends ChangeNotifier {
       }
 
       // Restore session from Firebase Authentication or local session
-      final currentUser = AuthService.instance.currentUser;
+      final currentUser = (() {
+        try {
+          return AuthService.instance.currentUser;
+        } catch (e) {
+          debugPrint('AuthService currentUser unavailable during storage init: $e');
+          return null;
+        }
+      })();
       if (currentUser != null) {
         _isAuthenticated = true;
         _userUid = currentUser.uid;
@@ -766,12 +900,21 @@ class AppState extends ChangeNotifier {
       await loadSavingsGoalsFromStorage();
       await loadDebtsFromStorage();
       await loadCategoriesFromStorage();
+      await ensureMonthlyBudgetsInitialized();
+      final now = _nowProvider();
+      _lastObservedYear = now.year;
+      _lastObservedMonth = now.month;
+      _lastObservedDay = now.day;
       refreshRoast();
       rescheduleNotifications();
       notifyListeners();
 
       if (_isAuthenticated && _userUid.isNotEmpty && !_userUid.startsWith('local_')) {
-        _initSync();
+        try {
+          _initSync();
+        } catch (e) {
+          debugPrint('Sync init skipped during storage init: $e');
+        }
       }
     } catch (e) {
       debugPrint('Error loading user profile from storage: $e');
@@ -909,7 +1052,7 @@ class AppState extends ChangeNotifier {
 
   /// Re-applies all notifications with the current financial context.
   void rescheduleNotifications() {
-    if (NotificationService.instance.isInitialised) {
+    if (NotificationService.instance.shouldRunReschedule) {
       NotificationService.instance.rescheduleAll(
         notifications: _notifications,
         notificationTime: _notificationTime,
@@ -930,6 +1073,12 @@ class AppState extends ChangeNotifier {
 
   Future<Directory?> _getAppStorageDirectory() async {
     try {
+      if (_storageDirOverrideForTesting != null) {
+        if (!await _storageDirOverrideForTesting!.exists()) {
+          await _storageDirOverrideForTesting!.create(recursive: true);
+        }
+        return _storageDirOverrideForTesting;
+      }
       final androidFiles = Directory('/data/user/0/com.spentee.spentee/files');
       if (await androidFiles.exists()) {
         return androidFiles;
@@ -959,6 +1108,7 @@ class AppState extends ChangeNotifier {
       final files = [
         await _getTransactionsFile(),
         await _getBudgetsFile(),
+        await _getBudgetCyclesFile(),
         await _getSavingsGoalsFile(),
         await _getDebtsFile(),
         await _getCategoriesFile(),
@@ -987,6 +1137,7 @@ class AppState extends ChangeNotifier {
 
       final newTxFile = File('${dir.path}/spentee_transactions_$newUid.json');
       final newBudgetFile = File('${dir.path}/spentee_budgets_$newUid.json');
+      final newBudgetCyclesFile = File('${dir.path}/spentee_budget_cycles_$newUid.json');
       final newDebtFile = File('${dir.path}/spentee_debts_$newUid.json');
       final newGoalFile = File('${dir.path}/spentee_savings_goals_$newUid.json');
       final newCatFile = File('${dir.path}/spentee_categories_$newUid.json');
@@ -1012,6 +1163,10 @@ class AppState extends ChangeNotifier {
         final srcBudget = File('${dir.path}/spentee_budgets_$sourceUid.json');
         if (await srcBudget.exists() && !await newBudgetFile.exists()) {
           await srcBudget.copy(newBudgetFile.path);
+        }
+        final srcBudgetCycles = File('${dir.path}/spentee_budget_cycles_$sourceUid.json');
+        if (await srcBudgetCycles.exists() && !await newBudgetCyclesFile.exists()) {
+          await srcBudgetCycles.copy(newBudgetCyclesFile.path);
         }
         final srcDebt = File('${dir.path}/spentee_debts_$sourceUid.json');
         if (await srcDebt.exists() && !await newDebtFile.exists()) {
@@ -1093,6 +1248,9 @@ class AppState extends ChangeNotifier {
       final file = await _getTransactionsFile();
       if (file == null) return;
       final data = {
+        'openingBalance': _openingBalance,
+        if (_openingBalanceUpdatedAt != null)
+          'openingBalanceUpdatedAt': _openingBalanceUpdatedAt!.toIso8601String(),
         'balance': _balance,
         'transactions': _transactions.map((tx) => tx.toJson()).toList(),
       };
@@ -1105,14 +1263,13 @@ class AppState extends ChangeNotifier {
   Future<void> loadTransactionsFromStorage() async {
     try {
       final file = await _getTransactionsFile();
+      bool needsOpeningMigrationPersist = false;
       if (file != null && await file.exists()) {
         final content = await file.readAsString();
         if (content.trim().isNotEmpty) {
           final data = jsonDecode(content);
           if (data is Map<String, dynamic>) {
-            if (data.containsKey('balance') && data['balance'] is num) {
-              _balance = (data['balance'] as num).toDouble();
-            }
+            _transactions.clear();
             if (data.containsKey('transactions') &&
                 data['transactions'] is List) {
               final rawList = data['transactions'] as List;
@@ -1122,15 +1279,55 @@ class AppState extends ChangeNotifier {
                   loaded.add(Transaction.fromJson(item));
                 }
               }
-              _transactions.clear();
               _transactions.addAll(loaded);
+            }
+
+            double ledgerDelta = 0.0;
+            for (final tx in _transactions) {
+              ledgerDelta += _txCashDelta(tx);
+            }
+
+            if (data.containsKey('openingBalance') &&
+                data['openingBalance'] is num) {
+              final rawOpening = (data['openingBalance'] as num).toDouble();
+              _openingBalance = rawOpening.isFinite ? rawOpening : 0.0;
+              final updatedAtStr = data['openingBalanceUpdatedAt'] as String?;
+              _openingBalanceUpdatedAt = updatedAtStr != null
+                  ? DateTime.tryParse(updatedAtStr)
+                  : null;
+              _recalculateBalance();
+            } else if (data.containsKey('balance') && data['balance'] is num) {
+              // Safely migrate any difference between legacy stored balance and
+              // ledger transactions into openingBalance so existing balances
+              // are never overwritten on recalculation.
+              final storedBalance = (data['balance'] as num).toDouble();
+              if (storedBalance.isFinite) {
+                final diff = storedBalance - ledgerDelta;
+                _openingBalance = diff.abs() < 1e-6 ? 0.0 : diff;
+                _openingBalanceUpdatedAt = null;
+                _recalculateBalance();
+              } else {
+                _openingBalance = 0.0;
+                _openingBalanceUpdatedAt = null;
+                _recalculateBalance();
+              }
+              needsOpeningMigrationPersist = true;
+            } else {
+              _openingBalance = 0.0;
+              _openingBalanceUpdatedAt = null;
+              _recalculateBalance();
             }
           }
         }
       } else {
         // Zero-state initialization: brand new account starts with zero data
         _transactions.clear();
+        _openingBalance = 0.0;
+        _openingBalanceUpdatedAt = null;
         _balance = 0.0;
+      }
+      if (needsOpeningMigrationPersist) {
+        await saveTransactionsToStorage();
       }
       refreshRoast();
     } catch (e) {
@@ -1143,26 +1340,33 @@ class AppState extends ChangeNotifier {
     Transaction tx, {
     bool enforceBalanceValidation = false,
   }) async {
+    if (!AmountValidation.isValidAmountValue(tx.amount)) {
+      debugPrint('Validation failed: Invalid transaction amount ${tx.amount}');
+      return false;
+    }
+
     // Shared date-validation rule: disallow future transaction dates
-    if (DateRestriction.isFuture(tx.date)) {
+    if (_isFutureDate(tx.date)) {
       debugPrint('Validation failed: Attempted to add future transaction date ${tx.date}');
       return false;
     }
 
-    // Insufficient balance validation for expenses
-    if (enforceBalanceValidation && tx.type == TransactionType.expense) {
-      if (!canAffordExpense(tx.amount)) {
+    // Insufficient balance validation for cash outflows (expenses & investments)
+    if (enforceBalanceValidation && tx.isCashOutflow) {
+      if (!canAffordOutflow(tx.amount)) {
         debugPrint(
-            'Validation failed: Insufficient balance ($_balance) for expense ${tx.amount}');
+            'Validation failed: Insufficient balance ($_balance) for outflow ${tx.amount}');
         return false;
       }
     }
     // Calculate previous spending for budget warnings before inserting
     double oldSpent = 0.0;
     if (tx.type == TransactionType.expense) {
+      final normTargetCat = Budget.normalizeCategory(tx.category);
       for (final t in _transactions) {
-        if (t.type == TransactionType.expense &&
-            t.category.toLowerCase().trim() == tx.category.toLowerCase().trim() &&
+        if (!t.isDeleted &&
+            t.type == TransactionType.expense &&
+            Budget.normalizeCategory(t.category) == normTargetCat &&
             t.date.year == tx.date.year &&
             t.date.month == tx.date.month) {
           oldSpent += t.amount;
@@ -1170,24 +1374,21 @@ class AppState extends ChangeNotifier {
       }
     }
 
-    final syncedTx = tx.copyWith(updatedAt: DateTime.now());
+    final syncedTx = tx.copyWith(updatedAt: _nowProvider());
     _transactions.insert(0, syncedTx);
-    if (syncedTx.isCashOutflow) {
-      _balance -= syncedTx.amount;
-    } else if (syncedTx.isCashInflow) {
-      _balance += syncedTx.amount;
-    }
+    _balance += _txCashDelta(syncedTx);
     // Note: Own-account transfers do not alter the combined main balance.
     refreshRoast();
+    rescheduleNotifications();
     notifyListeners();
     await saveTransactionsToStorage();
     SyncService.instance.syncTransaction(syncedTx);
 
     // Trigger budget alerts if thresholds (80% or 100%) were crossed
-    if (tx.type == TransactionType.expense) {
+    if (syncedTx.type == TransactionType.expense && !syncedTx.isDeleted) {
       _checkBudgetThresholds(
-        category: tx.category,
-        date: tx.date,
+        category: syncedTx.category,
+        date: syncedTx.date,
         oldSpentOnCategory: oldSpent,
       );
     }
@@ -1200,11 +1401,12 @@ class AppState extends ChangeNotifier {
     required double oldSpentOnCategory,
   }) {
     if (_notifications['budget'] != true) return;
+    final normTargetCat = Budget.normalizeCategory(category);
     final matchingBudgets = _budgets.where((b) =>
         !b.isDeleted &&
         b.year == date.year &&
         b.month == date.month &&
-        b.category.toLowerCase().trim() == category.toLowerCase().trim());
+        Budget.normalizeCategory(b.category) == normTargetCat);
 
     for (final b in matchingBudgets) {
       if (b.limitAmount <= 0) continue;
@@ -1231,11 +1433,7 @@ class AppState extends ChangeNotifier {
     final idx = _transactions.indexWhere((t) => t.id == id);
     if (idx >= 0) {
       final tx = _transactions.removeAt(idx);
-      if (tx.isCashOutflow) {
-        _balance += tx.amount;
-      } else if (tx.isCashInflow) {
-        _balance -= tx.amount;
-      }
+      _balance -= _txCashDelta(tx);
 
       // If this transaction was linked to a debt or repayment, update debts state
       if (tx.debtId != null) {
@@ -1245,10 +1443,14 @@ class AppState extends ChangeNotifier {
             final debt = _debts.removeAt(dIdx);
             for (final r in debt.repayments) {
               final rTxId = 'tx_rep_${r.id}';
-              _transactions.removeWhere((t) => t.id == rTxId);
-              SyncService.instance.deleteTransactionRemote(rTxId);
+              final rIdx = _transactions.indexWhere((t) => t.id == rTxId);
+              if (rIdx >= 0) {
+                final rTx = _transactions.removeAt(rIdx);
+                _balance -= _txCashDelta(rTx);
+                SyncService.instance.deleteTransactionRemote(rTxId);
+              }
             }
-            saveDebtsToStorage();
+            await saveDebtsToStorage();
             SyncService.instance.deleteDebtRemote(tx.debtId!);
           }
         } else if (tx.isRepaymentReceived || tx.isRepaymentMade) {
@@ -1260,10 +1462,10 @@ class AppState extends ChangeNotifier {
                 d.repayments.where((r) => r.id != repId).toList();
             final updatedD = d.copyWith(
               repayments: updatedReps,
-              updatedAt: DateTime.now(),
+              updatedAt: _nowProvider(),
             );
             _debts[dIdx] = updatedD;
-            saveDebtsToStorage();
+            await saveDebtsToStorage();
             SyncService.instance.syncDebt(updatedD);
           }
         }
@@ -1277,7 +1479,7 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// Update an existing transaction and adjust balance deterministically.
+  /// Update an existing transaction and adjust balance, debts, and budgets deterministically.
   Future<bool> updateTransaction(
     Transaction updatedTx, {
     bool enforceBalanceValidation = false,
@@ -1285,60 +1487,146 @@ class AppState extends ChangeNotifier {
     final idx = _transactions.indexWhere((t) => t.id == updatedTx.id);
     if (idx < 0) return false;
 
+    final oldTx = _transactions[idx];
+
+    if (!AmountValidation.isValidAmountValue(
+      updatedTx.amount,
+      historicalAllowedAmount: oldTx.amount,
+    )) {
+      debugPrint('Validation failed: Invalid updated transaction amount ${updatedTx.amount}');
+      return false;
+    }
+
     // Disallow future transaction dates
-    if (DateRestriction.isFuture(updatedTx.date)) {
+    if (_isFutureDate(updatedTx.date)) {
       debugPrint('Validation failed: Attempted to update with future transaction date ${updatedTx.date}');
       return false;
     }
 
-    // Insufficient balance validation for expenses
-    if (enforceBalanceValidation && updatedTx.type == TransactionType.expense) {
-      if (!canAffordExpense(updatedTx.amount, excludeTransactionId: updatedTx.id)) {
+    // Protect debt-linked and repayment transactions from unsafe type conversion
+    // and keep linked LentBorrowedRecord state synchronized when edited.
+    final bool isDebtLinked =
+        oldTx.isDebtOrRepayment || (oldTx.debtId != null && oldTx.debtId!.isNotEmpty);
+    int linkedDebtIndex = -1;
+    if (isDebtLinked) {
+      if (updatedTx.type != oldTx.type || updatedTx.debtId != oldTx.debtId) {
         debugPrint(
-            'Validation failed: Insufficient balance for updated expense ${updatedTx.amount}');
+            'Validation failed: Blocked unsafe type conversion on debt-linked transaction ${oldTx.id}');
+        return false;
+      }
+      if (oldTx.debtId != null) {
+        linkedDebtIndex = _debts.indexWhere((d) => d.id == oldTx.debtId);
+        if (linkedDebtIndex >= 0) {
+          final linkedDebt = _debts[linkedDebtIndex];
+          if (oldTx.isLent || oldTx.isBorrowed) {
+            if (updatedTx.amount < linkedDebt.repaidAmount - 0.001) {
+              debugPrint(
+                  'Validation failed: Debt principal cannot be less than repaid amount');
+              return false;
+            }
+          } else if (oldTx.isRepaymentReceived || oldTx.isRepaymentMade) {
+            final repId = oldTx.id.replaceFirst('tx_rep_', '');
+            final otherRepaid = linkedDebt.repayments
+                .where((r) => r.id != repId)
+                .fold<double>(0.0, (sum, r) => sum + r.amount);
+            if (otherRepaid + updatedTx.amount > linkedDebt.amount + 0.001) {
+              debugPrint(
+                  'Validation failed: Updated repayment exceeds debt amount');
+              return false;
+            }
+          }
+        }
+      }
+    }
+
+    // Insufficient balance validation for cash outflows (expenses & investments)
+    if (enforceBalanceValidation && updatedTx.isCashOutflow) {
+      if (!canAffordOutflow(updatedTx.amount, excludeTransactionId: updatedTx.id)) {
+        debugPrint(
+            'Validation failed: Insufficient balance for updated outflow ${updatedTx.amount}');
         return false;
       }
     }
 
-    final oldTx = _transactions[idx];
-
-    // Revert old transaction's balance effect
-    if (oldTx.isCashOutflow) {
-      _balance += oldTx.amount;
-    } else if (oldTx.isCashInflow) {
-      _balance -= oldTx.amount;
+    // Compute previous spending on target category/month before applying edit
+    double oldSpentOnTargetCategory = 0.0;
+    if (updatedTx.type == TransactionType.expense && !updatedTx.isDeleted) {
+      final normTargetCat = Budget.normalizeCategory(updatedTx.category);
+      for (final t in _transactions) {
+        if (!t.isDeleted &&
+            t.type == TransactionType.expense &&
+            Budget.normalizeCategory(t.category) == normTargetCat &&
+            t.date.year == updatedTx.date.year &&
+            t.date.month == updatedTx.date.month) {
+          oldSpentOnTargetCategory += t.amount;
+        }
+      }
     }
 
-    // Apply updated transaction's balance effect
-    if (updatedTx.isCashOutflow) {
-      _balance -= updatedTx.amount;
-    } else if (updatedTx.isCashInflow) {
-      _balance += updatedTx.amount;
-    }
-
-    _transactions[idx] = updatedTx;
-    // Keep transactions sorted newest first by date
-    _transactions.sort((a, b) => b.date.compareTo(a.date));
-
-    final syncedTx = _transactions[idx].copyWith(updatedAt: DateTime.now());
+    final syncedTx = updatedTx.copyWith(updatedAt: _nowProvider());
+    _balance += _txCashDelta(syncedTx) - _txCashDelta(oldTx);
     _transactions[idx] = syncedTx;
     // Keep transactions sorted newest first by date
     _transactions.sort((a, b) => b.date.compareTo(a.date));
 
+    if (isDebtLinked && linkedDebtIndex >= 0) {
+      final linkedDebt = _debts[linkedDebtIndex];
+      if (oldTx.isLent || oldTx.isBorrowed) {
+        final updatedDebt = linkedDebt.copyWith(
+          amount: syncedTx.amount,
+          date: syncedTx.date,
+          updatedAt: syncedTx.updatedAt,
+        );
+        _debts[linkedDebtIndex] = updatedDebt;
+        await saveDebtsToStorage();
+        SyncService.instance.syncDebt(updatedDebt);
+      } else if (oldTx.isRepaymentReceived || oldTx.isRepaymentMade) {
+        final repId = oldTx.id.replaceFirst('tx_rep_', '');
+        final updatedReps = linkedDebt.repayments.map((r) {
+          if (r.id == repId) {
+            return RepaymentRecord(
+              id: r.id,
+              amount: syncedTx.amount,
+              date: syncedTx.date,
+              note: r.note,
+            );
+          }
+          return r;
+        }).toList();
+        final updatedDebt = linkedDebt.copyWith(
+          repayments: updatedReps,
+          updatedAt: syncedTx.updatedAt,
+        );
+        _debts[linkedDebtIndex] = updatedDebt;
+        await saveDebtsToStorage();
+        SyncService.instance.syncDebt(updatedDebt);
+      }
+    }
+
     refreshRoast();
+    rescheduleNotifications();
     notifyListeners();
     await saveTransactionsToStorage();
     SyncService.instance.syncTransaction(syncedTx);
+
+    if (syncedTx.type == TransactionType.expense && !syncedTx.isDeleted) {
+      _checkBudgetThresholds(
+        category: syncedTx.category,
+        date: syncedTx.date,
+        oldSpentOnCategory: oldSpentOnTargetCategory,
+      );
+    }
     return true;
   }
 
 
   /// Calculate today's spending total (excluding internal transfers).
   double get todaySpending {
-    final now = DateTime.now();
+    final now = _nowProvider();
     double total = 0.0;
     for (final tx in _transactions) {
-      if (tx.type == TransactionType.expense &&
+      if (!tx.isDeleted &&
+          tx.type == TransactionType.expense &&
           tx.date.year == now.year &&
           tx.date.month == now.month &&
           tx.date.day == now.day) {
@@ -1348,25 +1636,45 @@ class AppState extends ChangeNotifier {
     return total;
   }
 
-  /// Calculate current month's ordinary expenses (strictly excluding internal transfers).
-  double get monthExpense {
-    final now = DateTime.now();
+  /// Calculate ordinary expenses strictly within a given calendar month.
+  double monthExpenseFor(int year, int month) {
     double total = 0.0;
     for (final tx in _transactions) {
-      if (tx.type == TransactionType.expense &&
-          tx.date.year == now.year &&
-          tx.date.month == now.month) {
+      if (!tx.isDeleted &&
+          tx.type == TransactionType.expense &&
+          tx.date.year == year &&
+          tx.date.month == month) {
         total += tx.amount;
       }
     }
     return total;
   }
 
+  /// Calculate current month's ordinary expenses (strictly excluding internal transfers).
+  double get monthExpense {
+    final now = _nowProvider();
+    return monthExpenseFor(now.year, now.month);
+  }
+
   /// Calculate total ordinary expenses (strictly excluding internal transfers).
   double get totalExpense {
     double total = 0.0;
     for (final tx in _transactions) {
-      if (tx.type == TransactionType.expense) {
+      if (!tx.isDeleted && tx.type == TransactionType.expense) {
+        total += tx.amount;
+      }
+    }
+    return total;
+  }
+
+  /// Calculate earned income strictly within a given calendar month.
+  double monthIncomeFor(int year, int month) {
+    double total = 0.0;
+    for (final tx in _transactions) {
+      if (!tx.isDeleted &&
+          tx.type == TransactionType.income &&
+          tx.date.year == year &&
+          tx.date.month == month) {
         total += tx.amount;
       }
     }
@@ -1375,23 +1683,15 @@ class AppState extends ChangeNotifier {
 
   /// Calculate current month's earned income (strictly excluding internal transfers).
   double get monthIncome {
-    final now = DateTime.now();
-    double total = 0.0;
-    for (final tx in _transactions) {
-      if (tx.type == TransactionType.income &&
-          tx.date.year == now.year &&
-          tx.date.month == now.month) {
-        total += tx.amount;
-      }
-    }
-    return total;
+    final now = _nowProvider();
+    return monthIncomeFor(now.year, now.month);
   }
 
   /// Calculate total earned income (strictly excluding internal transfers).
   double get totalIncome {
     double total = 0.0;
     for (final tx in _transactions) {
-      if (tx.type == TransactionType.income) {
+      if (!tx.isDeleted && tx.type == TransactionType.income) {
         total += tx.amount;
       }
     }
@@ -1400,10 +1700,11 @@ class AppState extends ChangeNotifier {
 
   /// Calculate current month's investment contributions.
   double get monthInvestments {
-    final now = DateTime.now();
+    final now = _nowProvider();
     double total = 0.0;
     for (final tx in _transactions) {
-      if (tx.type == TransactionType.transfer &&
+      if (!tx.isDeleted &&
+          tx.type == TransactionType.transfer &&
           tx.isInvestment &&
           tx.date.year == now.year &&
           tx.date.month == now.month) {
@@ -1417,7 +1718,7 @@ class AppState extends ChangeNotifier {
   double get totalInvestments {
     double total = 0.0;
     for (final tx in _transactions) {
-      if (tx.type == TransactionType.transfer && tx.isInvestment) {
+      if (!tx.isDeleted && tx.type == TransactionType.transfer && tx.isInvestment) {
         total += tx.amount;
       }
     }
@@ -1429,6 +1730,7 @@ class AppState extends ChangeNotifier {
     double bal = 0.0;
     final normalized = accountName.trim().toLowerCase();
     for (final tx in _transactions) {
+      if (tx.isDeleted) continue;
       final src = tx.sourceAccount?.trim().toLowerCase();
       final dest = tx.destinationAccount?.trim().toLowerCase();
 
@@ -1450,10 +1752,272 @@ class AppState extends ChangeNotifier {
     return bal;
   }
 
-  // ─── Budgets State & Persistence ───────────────────────────────────────────
+  // ─── Budgets State, Monthly Cycle Rollover & Persistence ──────────────────
   final List<Budget> _budgets = [];
+  final Set<String> _initializedBudgetMonths = {};
 
   List<Budget> get budgets => List.unmodifiable(_budgets);
+
+  /// Active budgets strictly scoped to [year] and [month].
+  List<Budget> budgetsForMonth(int year, int month) {
+    final list = _budgets
+        .where((b) => !b.isDeleted && b.year == year && b.month == month)
+        .toList();
+    return List.unmodifiable(list);
+  }
+
+  /// Active budgets for the current local calendar month.
+  List<Budget> get currentMonthBudgets {
+    final now = _nowProvider();
+    return budgetsForMonth(now.year, now.month);
+  }
+
+  /// Computes the monthly budget savings summary (`Total Budget - Actual Spending`)
+  /// using only budgets and transactions from [year]/[month].
+  MonthlyBudgetSummary getMonthlyBudgetSummary(int year, int month) {
+    return MonthlyBudgetSummary.compute(
+      year: year,
+      month: month,
+      budgets: _budgets,
+      transactions: _transactions,
+      currentDate: _nowProvider(),
+    );
+  }
+
+  /// Budget summary for the current local calendar month.
+  MonthlyBudgetSummary get currentMonthBudgetSummary {
+    final now = _nowProvider();
+    return getMonthlyBudgetSummary(now.year, now.month);
+  }
+
+  /// Budget summary for the immediately preceding calendar month (handles Dec -> Jan).
+  MonthlyBudgetSummary get previousMonthBudgetSummary {
+    final now = _nowProvider();
+    final prevMonthDate = DateTime(now.year, now.month - 1, 1);
+    return getMonthlyBudgetSummary(prevMonthDate.year, prevMonthDate.month);
+  }
+
+  /// Earliest year/month present in saved budgets or transactions, or current month.
+  DateTime get earliestBudgetOrTransactionMonth {
+    final now = _nowProvider();
+    DateTime earliest = DateTime(now.year, now.month, 1);
+    for (final b in _budgets) {
+      if (b.isDeleted) continue;
+      final d = DateTime(b.year, b.month, 1);
+      if (d.isBefore(earliest)) earliest = d;
+    }
+    for (final tx in _transactions) {
+      if (tx.isDeleted) continue;
+      final d = DateTime(tx.date.year, tx.date.month, 1);
+      if (d.isBefore(earliest)) earliest = d;
+    }
+    return earliest;
+  }
+
+  int? _parseMonthKeyOrdinal(String key) {
+    final parts = key.split('-');
+    if (parts.length != 2) return null;
+    final y = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    if (y == null || m == null || m < 1 || m > 12) return null;
+    return Budget.monthOrdinal(y, m);
+  }
+
+  /// Deduplicate `_budgets` per `(year, month, normalizedCategory)`, retaining the latest record.
+  void _deduplicateBudgets() {
+    final dedup = <String, Budget>{};
+    for (final b in _budgets) {
+      if (b.isDeleted) continue;
+      final key = '${b.year}_${b.month}_${Budget.normalizeCategory(b.category)}';
+      final existing = dedup[key];
+      if (existing == null || b.updatedAt.isAfter(existing.updatedAt)) {
+        dedup[key] = b;
+      }
+    }
+    _budgets
+      ..clear()
+      ..addAll(dedup.values);
+  }
+
+  Future<File?> _getBudgetCyclesFile() async {
+    try {
+      final dir = await _getAppStorageDirectory();
+      if (dir == null) return null;
+      if (_userUid.isNotEmpty) {
+        return File('${dir.path}/spentee_budget_cycles_$_userUid.json');
+      }
+      return File('${dir.path}/spentee_budget_cycles_guest.json');
+    } catch (e) {
+      debugPrint('Budget cycles storage lookup error: $e');
+      return null;
+    }
+  }
+
+  Future<void> saveBudgetCyclesToStorage() async {
+    try {
+      final file = await _getBudgetCyclesFile();
+      if (file == null) return;
+      final sorted = _initializedBudgetMonths.toList()..sort();
+      await file.writeAsString(jsonEncode({'initializedMonths': sorted}));
+    } catch (e) {
+      debugPrint('Error saving budget cycles to storage: $e');
+    }
+  }
+
+  Future<void> loadBudgetCyclesFromStorage() async {
+    try {
+      _initializedBudgetMonths.clear();
+      final file = await _getBudgetCyclesFile();
+      if (file != null && await file.exists()) {
+        final content = await file.readAsString();
+        if (content.trim().isNotEmpty) {
+          final data = jsonDecode(content);
+          if (data is Map<String, dynamic> && data['initializedMonths'] is List) {
+            for (final item in (data['initializedMonths'] as List)) {
+              final key = item.toString().trim();
+              if (key.isNotEmpty) _initializedBudgetMonths.add(key);
+            }
+          }
+        }
+      }
+      // Backfill any months already present in loaded budgets.
+      for (final b in _budgets) {
+        if (!b.isDeleted) {
+          _initializedBudgetMonths.add(Budget.monthKey(b.year, b.month));
+        }
+      }
+    } catch (e) {
+      debugPrint('Error loading budget cycles from storage: $e');
+    }
+  }
+
+  /// Ensures the active calendar month has its own independent budget records.
+  /// If a new calendar month begins (including after skipped days/months or year change)
+  /// and the month is not yet initialized, carries forward category limits from the most
+  /// recent prior active month without modifying historical records or creating duplicates.
+  Future<bool> ensureMonthlyBudgetsInitialized([DateTime? overrideNow]) async {
+    final now = overrideNow ?? _nowProvider();
+    final targetYear = now.year;
+    final targetMonth = now.month;
+    final targetKey = Budget.monthKey(targetYear, targetMonth);
+    final targetOrdinal = Budget.monthOrdinal(targetYear, targetMonth);
+
+    // 1. Target month already has active budgets: mark initialized & guard duplicates.
+    final hasTargetBudgets = _budgets.any(
+      (b) => !b.isDeleted && b.year == targetYear && b.month == targetMonth,
+    );
+    if (hasTargetBudgets) {
+      final beforeCount = _budgets.length;
+      _deduplicateBudgets();
+      final addedMeta = _initializedBudgetMonths.add(targetKey);
+      if (addedMeta) {
+        await saveBudgetCyclesToStorage();
+      }
+      if (_budgets.length != beforeCount) {
+        await saveBudgetsToStorage();
+      }
+      return false;
+    }
+
+    // 2. Target month already processed earlier (e.g. user removed all budgets this month).
+    if (_initializedBudgetMonths.contains(targetKey)) {
+      return false;
+    }
+
+    // 3. Locate the most recent prior month (< targetOrdinal) with active budgets.
+    final priorBudgets = _budgets
+        .where((b) =>
+            !b.isDeleted &&
+            Budget.monthOrdinal(b.year, b.month) < targetOrdinal)
+        .toList();
+    if (priorBudgets.isEmpty) {
+      return false;
+    }
+
+    int latestSourceOrdinal = priorBudgets
+        .map((b) => Budget.monthOrdinal(b.year, b.month))
+        .reduce((a, b) => a > b ? a : b);
+
+    // If a later month between source and target was already initialized and cleared,
+    // respect that intentional removal rather than resurrecting older limits.
+    final hasLaterClearedMonth = _initializedBudgetMonths.any((key) {
+      final ord = _parseMonthKeyOrdinal(key);
+      return ord != null && ord > latestSourceOrdinal && ord < targetOrdinal;
+    });
+    if (hasLaterClearedMonth) {
+      _initializedBudgetMonths.add(targetKey);
+      await saveBudgetCyclesToStorage();
+      return false;
+    }
+
+    final sourceByCategory = <String, Budget>{};
+    for (final b in priorBudgets) {
+      if (Budget.monthOrdinal(b.year, b.month) == latestSourceOrdinal) {
+        final norm = Budget.normalizeCategory(b.category);
+        final existing = sourceByCategory[norm];
+        if (existing == null || b.updatedAt.isAfter(existing.updatedAt)) {
+          sourceByCategory[norm] = b;
+        }
+      }
+    }
+    if (sourceByCategory.isEmpty) {
+      return false;
+    }
+
+    final carriedForward = <Budget>[];
+    for (final src in sourceByCategory.values) {
+      final freshBudget = src.carryForwardTo(
+        targetYear,
+        targetMonth,
+        updatedAt: now,
+      );
+      final alreadyExists = _budgets.any(
+        (b) =>
+            !b.isDeleted &&
+            b.year == targetYear &&
+            b.month == targetMonth &&
+            Budget.normalizeCategory(b.category) ==
+                Budget.normalizeCategory(freshBudget.category),
+      );
+      if (!alreadyExists) {
+        _budgets.add(freshBudget);
+        carriedForward.add(freshBudget);
+      }
+    }
+
+    _initializedBudgetMonths.add(targetKey);
+    await saveBudgetCyclesToStorage();
+    if (carriedForward.isNotEmpty) {
+      await saveBudgetsToStorage();
+      for (final b in carriedForward) {
+        SyncService.instance.syncBudget(b);
+      }
+      refreshRoast();
+      rescheduleNotifications();
+      notifyListeners();
+      return true;
+    }
+    return false;
+  }
+
+  /// Checks whether the local calendar day or month rolled over on app start/resume.
+  Future<bool> checkForNewMonthOnResume([DateTime? overrideNow]) async {
+    final now = overrideNow ?? _nowProvider();
+    final created = await ensureMonthlyBudgetsInitialized(now);
+    final dateChanged = now.year != _lastObservedYear ||
+        now.month != _lastObservedMonth ||
+        now.day != _lastObservedDay;
+
+    if (dateChanged) {
+      _lastObservedYear = now.year;
+      _lastObservedMonth = now.month;
+      _lastObservedDay = now.day;
+      refreshRoast();
+      rescheduleNotifications();
+      notifyListeners();
+    }
+    return created;
+  }
 
   Future<File?> _getBudgetsFile() async {
     try {
@@ -1509,57 +2073,98 @@ class AppState extends ChangeNotifier {
             final loaded = <Budget>[];
             for (final item in data) {
               if (item is Map<String, dynamic>) {
-                loaded.add(Budget.fromJson(item));
+                final b = Budget.fromJson(item);
+                if (!b.isDeleted) {
+                  loaded.add(b);
+                }
               }
             }
             _budgets.clear();
             _budgets.addAll(loaded);
+            _deduplicateBudgets();
           }
         }
       } else {
         _budgets.clear();
       }
+      await loadBudgetCyclesFromStorage();
     } catch (e) {
       debugPrint('Error loading budgets from storage: $e');
     }
   }
 
-  Future<void> addBudget(Budget budget) async {
-    final syncedBudget = budget.copyWith(updatedAt: DateTime.now());
+  Future<bool> addBudget(Budget budget) async {
+    final now = _nowProvider();
     final idx = _budgets.indexWhere((b) =>
-        b.category.toLowerCase().trim() == syncedBudget.category.toLowerCase().trim() &&
-        b.year == syncedBudget.year &&
-        b.month == syncedBudget.month);
+        !b.isDeleted &&
+        Budget.normalizeCategory(b.category) ==
+            Budget.normalizeCategory(budget.category) &&
+        b.year == budget.year &&
+        b.month == budget.month);
+    final historicalLimit = idx >= 0 ? _budgets[idx].limitAmount : null;
+    if (!AmountValidation.isValidAmountValue(
+      budget.limitAmount,
+      historicalAllowedAmount: historicalLimit,
+    )) {
+      return false;
+    }
+    final syncedBudget = idx >= 0
+        ? _budgets[idx].copyWith(
+            limitAmount: budget.limitAmount,
+            period: budget.period,
+            updatedAt: now,
+            isDeleted: false,
+          )
+        : budget.copyWith(updatedAt: now);
     if (idx >= 0) {
       _budgets[idx] = syncedBudget;
     } else {
       _budgets.add(syncedBudget);
     }
+    final monthKey = Budget.monthKey(syncedBudget.year, syncedBudget.month);
+    if (_initializedBudgetMonths.add(monthKey)) {
+      await saveBudgetCyclesToStorage();
+    }
     refreshRoast();
+    rescheduleNotifications();
     notifyListeners();
     await saveBudgetsToStorage();
     SyncService.instance.syncBudget(syncedBudget);
+    return true;
   }
 
-  Future<void> updateBudget(Budget budget) async {
+  Future<bool> updateBudget(Budget budget) async {
     final idx = _budgets.indexWhere((b) => b.id == budget.id);
-    if (idx >= 0) {
-      final syncedBudget = budget.copyWith(updatedAt: DateTime.now());
-      _budgets[idx] = syncedBudget;
-      refreshRoast();
-      rescheduleNotifications();
-      notifyListeners();
-      await saveBudgetsToStorage();
-      SyncService.instance.syncBudget(syncedBudget);
+    if (idx < 0) return false;
+    if (!AmountValidation.isValidAmountValue(
+      budget.limitAmount,
+      historicalAllowedAmount: _budgets[idx].limitAmount,
+    )) {
+      return false;
     }
+    final syncedBudget = budget.copyWith(updatedAt: _nowProvider());
+    _budgets[idx] = syncedBudget;
+    refreshRoast();
+    rescheduleNotifications();
+    notifyListeners();
+    await saveBudgetsToStorage();
+    SyncService.instance.syncBudget(syncedBudget);
+    return true;
   }
 
   Future<void> deleteBudget(String id) async {
-    _budgets.removeWhere((b) => b.id == id);
-    refreshRoast();
-    notifyListeners();
-    await saveBudgetsToStorage();
-    SyncService.instance.deleteBudgetRemote(id);
+    final idx = _budgets.indexWhere((b) => b.id == id);
+    if (idx >= 0) {
+      final removed = _budgets.removeAt(idx);
+      final monthKey = Budget.monthKey(removed.year, removed.month);
+      if (_initializedBudgetMonths.add(monthKey)) {
+        await saveBudgetCyclesToStorage();
+      }
+      refreshRoast();
+      notifyListeners();
+      await saveBudgetsToStorage();
+      SyncService.instance.deleteBudgetRemote(id);
+    }
   }
 
   // ─── Savings Goals State & Persistence ─────────────────────────────────────
@@ -1696,7 +2301,7 @@ class AppState extends ChangeNotifier {
   double get totalLentOutstanding {
     double total = 0.0;
     for (final d in _debts) {
-      if (d.type == DebtType.lent) {
+      if (!d.isDeleted && d.type == DebtType.lent) {
         total += d.outstandingAmount;
       }
     }
@@ -1707,7 +2312,7 @@ class AppState extends ChangeNotifier {
   double get totalBorrowedOutstanding {
     double total = 0.0;
     for (final d in _debts) {
-      if (d.type == DebtType.borrowed) {
+      if (!d.isDeleted && d.type == DebtType.borrowed) {
         total += d.outstandingAmount;
       }
     }
@@ -1718,7 +2323,8 @@ class AppState extends ChangeNotifier {
   double get netDebtPosition => totalLentOutstanding - totalBorrowedOutstanding;
 
   /// Count of overdue records.
-  int get overdueDebtsCount => _debts.where((d) => d.isOverdue).length;
+  int get overdueDebtsCount =>
+      _debts.where((d) => !d.isDeleted && d.isOverdue).length;
 
   Future<File?> _getDebtsFile() async {
     try {
@@ -1864,15 +2470,34 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> addDebt(LentBorrowedRecord record) async {
-    if (DateRestriction.isFuture(record.date)) {
-      debugPrint('Validation failed: Attempted to add future debt record date ${record.date}');
-      return;
+  Future<bool> addDebt(
+    LentBorrowedRecord record, {
+    bool enforceBalanceValidation = false,
+  }) async {
+    if (!AmountValidation.isValidAmountValue(record.amount)) {
+      debugPrint('Validation failed: Invalid debt amount ${record.amount}');
+      return false;
     }
-    final syncedRecord = record.copyWith(updatedAt: DateTime.now());
-    final idx = _debts.indexWhere((d) => d.id == syncedRecord.id);
-    if (idx >= 0) {
-      _debts[idx] = syncedRecord;
+    if (_isFutureDate(record.date)) {
+      debugPrint('Validation failed: Attempted to add future debt record date ${record.date}');
+      return false;
+    }
+    final existingIdx = _debts.indexWhere((d) => d.id == record.id);
+    final debtTxId = 'tx_debt_${record.id}';
+    if (enforceBalanceValidation && record.type == DebtType.lent) {
+      if (!canAffordOutflow(
+        record.amount,
+        excludeTransactionId: existingIdx >= 0 ? debtTxId : null,
+      )) {
+        debugPrint(
+            'Validation failed: Insufficient balance ($_balance) for lending ${record.amount}');
+        return false;
+      }
+    }
+
+    final syncedRecord = record.copyWith(updatedAt: _nowProvider());
+    if (existingIdx >= 0) {
+      _debts[existingIdx] = syncedRecord;
     } else {
       _debts.insert(0, syncedRecord);
     }
@@ -1881,14 +2506,12 @@ class AppState extends ChangeNotifier {
     final txIdx = _transactions.indexWhere((t) => t.id == debtTx.id);
     if (txIdx >= 0) {
       final oldTx = _transactions[txIdx];
-      if (oldTx.isCashOutflow) _balance += oldTx.amount;
-      if (oldTx.isCashInflow) _balance -= oldTx.amount;
+      _balance += _txCashDelta(debtTx) - _txCashDelta(oldTx);
       _transactions[txIdx] = debtTx;
     } else {
       _transactions.add(debtTx);
+      _balance += _txCashDelta(debtTx);
     }
-    if (debtTx.isCashOutflow) _balance -= debtTx.amount;
-    if (debtTx.isCashInflow) _balance += debtTx.amount;
 
     for (final r in syncedRecord.repayments) {
       final repTx =
@@ -1896,50 +2519,96 @@ class AppState extends ChangeNotifier {
       final rIdx = _transactions.indexWhere((t) => t.id == repTx.id);
       if (rIdx < 0) {
         _transactions.add(repTx);
-        if (repTx.isCashOutflow) _balance -= repTx.amount;
-        if (repTx.isCashInflow) _balance += repTx.amount;
+        _balance += _txCashDelta(repTx);
         SyncService.instance.syncTransaction(repTx);
       }
     }
 
     _transactions.sort((a, b) => b.date.compareTo(a.date));
+    refreshRoast();
+    rescheduleNotifications();
     notifyListeners();
     await saveDebtsToStorage();
     await saveTransactionsToStorage();
     SyncService.instance.syncDebt(syncedRecord);
     SyncService.instance.syncTransaction(debtTx);
+    return true;
   }
 
-  Future<void> updateDebt(LentBorrowedRecord record) async {
-    if (DateRestriction.isFuture(record.date)) {
-      debugPrint('Validation failed: Attempted to update with future debt record date ${record.date}');
-      return;
-    }
+  Future<bool> updateDebt(
+    LentBorrowedRecord record, {
+    bool enforceBalanceValidation = false,
+  }) async {
     final idx = _debts.indexWhere((d) => d.id == record.id);
-    if (idx >= 0) {
-      final syncedRecord = record.copyWith(updatedAt: DateTime.now());
-      _debts[idx] = syncedRecord;
+    if (idx < 0) return false;
 
-      final debtTx = _buildDebtTransaction(syncedRecord);
-      final txIdx = _transactions.indexWhere((t) => t.id == debtTx.id);
-      if (txIdx >= 0) {
-        final oldTx = _transactions[txIdx];
-        if (oldTx.isCashOutflow) _balance += oldTx.amount;
-        if (oldTx.isCashInflow) _balance -= oldTx.amount;
-        _transactions[txIdx] = debtTx;
-      } else {
-        _transactions.add(debtTx);
-      }
-      if (debtTx.isCashOutflow) _balance -= debtTx.amount;
-      if (debtTx.isCashInflow) _balance += debtTx.amount;
-
-      _transactions.sort((a, b) => b.date.compareTo(a.date));
-      notifyListeners();
-      await saveDebtsToStorage();
-      await saveTransactionsToStorage();
-      SyncService.instance.syncDebt(syncedRecord);
-      SyncService.instance.syncTransaction(debtTx);
+    final oldDebt = _debts[idx];
+    if (!AmountValidation.isValidAmountValue(
+      record.amount,
+      historicalAllowedAmount: oldDebt.amount,
+    )) {
+      debugPrint('Validation failed: Invalid updated debt amount ${record.amount}');
+      return false;
     }
+    if (record.amount < oldDebt.repaidAmount - 0.001) {
+      debugPrint(
+          'Validation failed: Updated debt amount (${record.amount}) < repaid amount (${oldDebt.repaidAmount})');
+      return false;
+    }
+    if (_isFutureDate(record.date)) {
+      debugPrint('Validation failed: Attempted to update with future debt record date ${record.date}');
+      return false;
+    }
+
+    final debtTxId = 'tx_debt_${record.id}';
+    if (enforceBalanceValidation && record.type == DebtType.lent) {
+      if (!canAffordOutflow(record.amount, excludeTransactionId: debtTxId)) {
+        debugPrint(
+            'Validation failed: Insufficient balance for updated lending ${record.amount}');
+        return false;
+      }
+    }
+
+    final syncedRecord = record.copyWith(updatedAt: _nowProvider());
+    _debts[idx] = syncedRecord;
+
+    final debtTx = _buildDebtTransaction(syncedRecord);
+    final txIdx = _transactions.indexWhere((t) => t.id == debtTx.id);
+    if (txIdx >= 0) {
+      final oldTx = _transactions[txIdx];
+      _balance += _txCashDelta(debtTx) - _txCashDelta(oldTx);
+      _transactions[txIdx] = debtTx;
+    } else {
+      _transactions.add(debtTx);
+      _balance += _txCashDelta(debtTx);
+    }
+
+    // Ensure linked repayment transactions remain consistent if type/person changed
+    for (final r in syncedRecord.repayments) {
+      final repTx =
+          _buildRepaymentTransaction(debt: syncedRecord, repayment: r);
+      final rIdx = _transactions.indexWhere((t) => t.id == repTx.id);
+      if (rIdx >= 0) {
+        final oldRepTx = _transactions[rIdx];
+        _balance += _txCashDelta(repTx) - _txCashDelta(oldRepTx);
+        _transactions[rIdx] = repTx;
+        SyncService.instance.syncTransaction(repTx);
+      } else {
+        _transactions.add(repTx);
+        _balance += _txCashDelta(repTx);
+        SyncService.instance.syncTransaction(repTx);
+      }
+    }
+
+    _transactions.sort((a, b) => b.date.compareTo(a.date));
+    refreshRoast();
+    rescheduleNotifications();
+    notifyListeners();
+    await saveDebtsToStorage();
+    await saveTransactionsToStorage();
+    SyncService.instance.syncDebt(syncedRecord);
+    SyncService.instance.syncTransaction(debtTx);
+    return true;
   }
 
   Future<void> deleteDebt(String id) async {
@@ -1951,8 +2620,7 @@ class AppState extends ChangeNotifier {
       final txIdx = _transactions.indexWhere((t) => t.id == debtTxId);
       if (txIdx >= 0) {
         final tx = _transactions.removeAt(txIdx);
-        if (tx.isCashOutflow) _balance += tx.amount;
-        if (tx.isCashInflow) _balance -= tx.amount;
+        _balance -= _txCashDelta(tx);
         SyncService.instance.deleteTransactionRemote(debtTxId);
       } else {
         if (debt.type == DebtType.lent) {
@@ -1967,8 +2635,7 @@ class AppState extends ChangeNotifier {
         final rIdx = _transactions.indexWhere((t) => t.id == repTxId);
         if (rIdx >= 0) {
           final rTx = _transactions.removeAt(rIdx);
-          if (rTx.isCashOutflow) _balance += rTx.amount;
-          if (rTx.isCashInflow) _balance -= rTx.amount;
+          _balance -= _txCashDelta(rTx);
           SyncService.instance.deleteTransactionRemote(repTxId);
         } else {
           if (debt.type == DebtType.lent) {
@@ -1979,6 +2646,8 @@ class AppState extends ChangeNotifier {
         }
       }
 
+      refreshRoast();
+      rescheduleNotifications();
       notifyListeners();
       await saveDebtsToStorage();
       await saveTransactionsToStorage();
@@ -1987,15 +2656,20 @@ class AppState extends ChangeNotifier {
   }
 
   /// Records a repayment for a debt record safely.
-  /// Validates amount > 0 and amount <= outstandingAmount.
+  /// Validates amount > 0, within hard limit, and amount <= outstandingAmount.
   Future<bool> recordRepayment({
     required String debtId,
     required double amount,
     DateTime? date,
     String note = '',
   }) async {
-    final effectiveDate = date ?? DateTime.now();
-    if (DateRestriction.isFuture(effectiveDate)) {
+    if (!AmountValidation.isValidAmountValue(amount)) {
+      debugPrint('Validation failed: Invalid repayment amount $amount');
+      return false;
+    }
+
+    final effectiveDate = date ?? _nowProvider();
+    if (_isFutureDate(effectiveDate)) {
       debugPrint('Validation failed: Attempted to record future repayment date $effectiveDate');
       return false;
     }
@@ -2008,8 +2682,15 @@ class AppState extends ChangeNotifier {
       return false; // Invalid amount
     }
 
+    final baseRepId = 'rep_${_nowProvider().millisecondsSinceEpoch}';
+    var repId = baseRepId;
+    var suffix = 1;
+    while (record.repayments.any((r) => r.id == repId)) {
+      repId = '${baseRepId}_$suffix';
+      suffix++;
+    }
     final newRepayment = RepaymentRecord(
-      id: 'rep_${DateTime.now().millisecondsSinceEpoch}',
+      id: repId,
       amount: amount,
       date: effectiveDate,
       note: note.trim(),
@@ -2020,17 +2701,18 @@ class AppState extends ChangeNotifier {
 
     final syncedRecord = record.copyWith(
       repayments: updatedRepayments,
-      updatedAt: DateTime.now(),
+      updatedAt: _nowProvider(),
     );
     _debts[idx] = syncedRecord;
 
     final repTx =
         _buildRepaymentTransaction(debt: syncedRecord, repayment: newRepayment);
     _transactions.insert(0, repTx);
-    if (repTx.isCashOutflow) _balance -= repTx.amount;
-    if (repTx.isCashInflow) _balance += repTx.amount;
+    _balance += _txCashDelta(repTx);
 
     _transactions.sort((a, b) => b.date.compareTo(a.date));
+    refreshRoast();
+    rescheduleNotifications();
     notifyListeners();
     await saveDebtsToStorage();
     await saveTransactionsToStorage();
@@ -2421,6 +3103,7 @@ class AppState extends ChangeNotifier {
         intensity: _roastIntensity,
         language: _selectedLanguage,
         recentRoastIds: _recentRoastIds,
+        referenceDate: _nowProvider(),
       );
       if (_cachedRoast != null && _cachedRoast!.id.isNotEmpty) {
         _recentRoastIds.add(_cachedRoast!.id);
@@ -2443,6 +3126,7 @@ class AppState extends ChangeNotifier {
       previousRoastId: _cachedRoast?.id,
       language: _selectedLanguage,
       recentRoastIds: _recentRoastIds,
+      referenceDate: _nowProvider(),
     );
     if (_cachedRoast != null && _cachedRoast!.id.isNotEmpty) {
       _recentRoastIds.add(_cachedRoast!.id);
@@ -2461,6 +3145,7 @@ class AppState extends ChangeNotifier {
       savingsGoals: _savingsGoals,
       intensity: _roastIntensity,
       language: _selectedLanguage,
+      referenceDate: _nowProvider(),
     );
     if (matching.isNotEmpty) {
       _roastCycleIndex = (_roastCycleIndex + 1) % matching.length;
