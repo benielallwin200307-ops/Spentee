@@ -52,7 +52,52 @@ class AuthService {
     }
   }
 
-  /// Create a new user with email and password, setting the display name.
+  /// Email verification enforcement cutoff so pre-existing legacy email accounts
+  /// are not silently locked out without an opportunity to verify.
+  static final DateTime emailVerificationRolloutDate = DateTime.utc(2026, 12, 1);
+
+  /// Returns true when [password] meets minimum security standards for sign-up.
+  static String? validateSignUpPassword(String password) {
+    if (password.isEmpty) {
+      return 'Please enter a password.';
+    }
+    if (password.length < 6) {
+      return 'Password must be at least 6 characters.';
+    }
+    if (password.length < 8) {
+      return 'Password must be at least 8 characters and include letters and numbers.';
+    }
+    final hasLetter = RegExp(r'[A-Za-z]').hasMatch(password);
+    final hasDigit = RegExp(r'[0-9]').hasMatch(password);
+    if (!hasLetter || !hasDigit) {
+      return 'Password must be at least 8 characters and include letters and numbers.';
+    }
+    return null;
+  }
+
+  /// Determines whether an email/password user must verify their email before
+  /// accessing protected cloud sync and app features.
+  /// Google Sign-In users and legacy pre-rollout email accounts are exempted.
+  static bool shouldEnforceVerificationForUser(User user) {
+    if (user.emailVerified) return false;
+    final providers = user.providerData.map((p) => p.providerId).toList();
+    if (providers.contains('google.com')) return false;
+    if (!providers.contains('password')) return false;
+    final createdAt = user.metadata.creationTime;
+    if (createdAt != null && createdAt.isBefore(emailVerificationRolloutDate)) {
+      return false;
+    }
+    return true;
+  }
+
+  bool get isCurrentUserVerificationPending {
+    final user = currentUser;
+    if (user == null) return false;
+    return shouldEnforceVerificationForUser(user);
+  }
+
+  /// Create a new user with email and password, setting the display name and
+  /// sending an email verification link.
   Future<UserCredential> signUpWithEmail({
     required String email,
     required String password,
@@ -63,12 +108,40 @@ class AuthService {
       password: password,
     );
 
-    if (credential.user != null && fullName.trim().isNotEmpty) {
-      await credential.user!.updateDisplayName(fullName.trim());
-      await credential.user!.reload();
+    final createdUser = credential.user;
+    if (createdUser != null) {
+      if (fullName.trim().isNotEmpty) {
+        await createdUser.updateDisplayName(fullName.trim());
+      }
+      try {
+        await createdUser.sendEmailVerification();
+      } catch (e) {
+        debugPrint('Initial verification email send warning: $e');
+      }
+      await createdUser.reload();
     }
 
     return credential;
+  }
+
+  /// Sends a verification email to the currently signed-in user.
+  Future<void> sendEmailVerification() async {
+    final user = currentUser;
+    if (user == null) {
+      throw FirebaseAuthException(
+        code: 'user-not-found',
+        message: 'No signed-in account found.',
+      );
+    }
+    await user.sendEmailVerification();
+  }
+
+  /// Reloads the Firebase user profile and returns the latest verification state.
+  Future<bool> reloadAndCheckEmailVerified() async {
+    final user = currentUser;
+    if (user == null) return false;
+    await user.reload();
+    return _auth.currentUser?.emailVerified ?? false;
   }
 
   /// Sign in existing user with email and password.
@@ -185,6 +258,60 @@ class AuthService {
       await _auth.signOut();
     } catch (e) {
       debugPrint('Firebase sign out error: $e');
+    }
+  }
+
+  /// Reauthenticates the signed-in user BEFORE wiping remote Firestore data so
+  /// stale sessions never fail after cloud data deletion.
+  Future<void> reauthenticateForDeletion({String? passwordForReauth}) async {
+    final user = currentUser;
+    if (user == null) return;
+
+    final providers = user.providerData.map((p) => p.providerId).toList();
+    final lastSignIn = user.metadata.lastSignInTime;
+    final sessionIsFresh = lastSignIn != null &&
+        DateTime.now().difference(lastSignIn) < const Duration(minutes: 4);
+
+    if (providers.contains('password')) {
+      if (passwordForReauth != null &&
+          passwordForReauth.isNotEmpty &&
+          user.email != null) {
+        final credential = EmailAuthProvider.credential(
+          email: user.email!,
+          password: passwordForReauth,
+        );
+        await user.reauthenticateWithCredential(credential);
+        return;
+      }
+      if (!sessionIsFresh) {
+        throw FirebaseAuthException(
+          code: 'requires-recent-login',
+          message: 'Please confirm your password before deleting your account.',
+        );
+      }
+      return;
+    }
+
+    if (providers.contains('google.com') && !sessionIsFresh) {
+      await _ensureInitialized();
+      try {
+        final GoogleSignInAccount googleUser =
+            await GoogleSignIn.instance.authenticate();
+        final GoogleSignInAuthentication googleAuth = googleUser.authentication;
+        final OAuthCredential credential = GoogleAuthProvider.credential(
+          idToken: googleAuth.idToken,
+        );
+        await user.reauthenticateWithCredential(credential);
+      } on GoogleSignInException catch (e) {
+        if (e.code == GoogleSignInExceptionCode.canceled ||
+            e.code == GoogleSignInExceptionCode.interrupted) {
+          throw FirebaseAuthException(
+            code: 'reauth-cancelled',
+            message: 'Google re-authentication was cancelled.',
+          );
+        }
+        rethrow;
+      }
     }
   }
 

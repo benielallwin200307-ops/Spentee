@@ -47,7 +47,15 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Official Google AdMob test App ID for debug/development builds
+            manifestPlaceholders["ADMOB_APP_ID"] = "ca-app-pub-3940256099942544~3347511713"
+        }
         release {
+            // Production AdMob App ID must be supplied via Gradle property ADMOB_RELEASE_APP_ID before Play release
+            manifestPlaceholders["ADMOB_APP_ID"] =
+                project.findProperty("ADMOB_RELEASE_APP_ID")?.toString()
+                    ?: "YOUR_PRODUCTION_ADMOB_APP_ID"
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = signingConfigs.getByName("release")

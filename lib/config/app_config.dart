@@ -1,5 +1,5 @@
 /// Central application configuration for Spentee.
-/// Supplies dynamically configured version, build metadata, and platform details.
+/// Supplies dynamically configured version, legal/support constants, and platform metadata.
 class AppConfig {
   AppConfig._();
 
@@ -8,6 +8,23 @@ class AppConfig {
 
   /// Application Tagline.
   static const String appTagline = 'Your AI Money Companion';
+
+  /// Official support email address (mailbox/MX setup must be verified externally before Play release).
+  static const String supportEmail = 'support@spentee.com';
+
+  /// Privacy Policy URL configurable at build time via `--dart-define=SPENTEE_PRIVACY_POLICY_URL=...`.
+  /// Placeholder URL must be replaced with the live hosted policy URL prior to Play Store launch.
+  static const String privacyPolicyUrl = String.fromEnvironment(
+    'SPENTEE_PRIVACY_POLICY_URL',
+    defaultValue: 'https://spentee.example.com/privacy-policy',
+  );
+
+  static bool get isPrivacyPolicyUrlPlaceholder =>
+      privacyPolicyUrl.contains('spentee.example.com');
+
+  /// Standard educational non-advisory disclaimer for AI insights, roasts, and suggestions.
+  static const String financialDisclaimer =
+      'Spentee AI provides general financial information and spending insights for educational purposes only, not certified financial, investment, or tax advice.';
 
   /// Dynamic version string configurable at compile-time via --dart-define=APP_VERSION=...
   /// Defaults to canonical app version 1.0.0.
@@ -35,4 +52,3 @@ class AppConfig {
   /// Official copyright statement.
   static const String copyright = '© 2026 Spentee. All rights reserved.';
 }
-

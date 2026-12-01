@@ -3,9 +3,9 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper functions for robust access control and schema validation
+    // Helper functions for strict owner isolation and bounded schema validation
     function isAuthenticated() {
-      return request.auth != null;
+      return request.auth != null && request.auth.uid != null;
     }
 
     function isOwner(userId) {
@@ -13,65 +13,123 @@ service cloud.firestore {
     }
 
     function isValidAmount(field) {
-      return !(field in request.resource.data) || 
-        (request.resource.data[field] is number && request.resource.data[field] >= 0);
+      return !(field in request.resource.data) ||
+        (request.resource.data[field] is number
+          && request.resource.data[field] >= 0
+          && request.resource.data[field] <= 1000000000);
     }
 
     function isValidString(field, maxLen) {
-      return !(field in request.resource.data) || 
-        (request.resource.data[field] is string && request.resource.data[field].size() <= maxLen);
+      return !(field in request.resource.data) ||
+        (request.resource.data[field] is string
+          && request.resource.data[field].size() <= maxLen);
     }
 
-    // Root user document
-    match /users/{userId} {
-      allow read, write: if isOwner(userId);
+    function isValidBool(field) {
+      return !(field in request.resource.data) ||
+        request.resource.data[field] is bool;
+    }
 
-      // Transactions collection: validates positive amounts & bounded title lengths
+    function isValidInt(field, minVal, maxVal) {
+      return !(field in request.resource.data) ||
+        (request.resource.data[field] is int
+          && request.resource.data[field] >= minVal
+          && request.resource.data[field] <= maxVal);
+    }
+
+    function hasSafeKeyCount(maxKeys) {
+      return request.resource.data.keys().size() <= maxKeys;
+    }
+
+    // Root user document: strictly owner-only, validated profile fields and UID consistency
+    match /users/{userId} {
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && (!('uid' in request.resource.data) || request.resource.data.uid == userId)
+        && isValidString('email', 254)
+        && isValidString('name', 120)
+        && hasSafeKeyCount(30);
+
+      // Transactions collection: non-negative bounded amounts & bounded strings
       match /transactions/{txId} {
         allow read, delete: if isOwner(userId);
         allow create, update: if isOwner(userId)
           && isValidAmount('amount')
-          && isValidString('title', 100);
+          && isValidString('title', 100)
+          && isValidString('category', 60)
+          && isValidString('notes', 500)
+          && isValidString('type', 32)
+          && isValidString('updatedAt', 64)
+          && isValidBool('isDeleted')
+          && (!('userId' in request.resource.data) || request.resource.data.userId == userId)
+          && hasSafeKeyCount(35);
       }
 
-      // Budgets collection: validates non-negative budget limits
+      // Budgets collection: non-negative budget limits & bounded period fields
       match /budgets/{budgetId} {
         allow read, delete: if isOwner(userId);
         allow create, update: if isOwner(userId)
-          && isValidAmount('limitAmount');
+          && isValidAmount('limitAmount')
+          && isValidString('category', 60)
+          && isValidInt('month', 1, 12)
+          && isValidInt('year', 2000, 2100)
+          && isValidString('updatedAt', 64)
+          && isValidBool('isDeleted')
+          && (!('userId' in request.resource.data) || request.resource.data.userId == userId)
+          && hasSafeKeyCount(25);
       }
 
-      // Savings Goals collection: validates target amounts & bounded titles
+      // Savings Goals collection: non-negative amounts & bounded titles
       match /savings_goals/{goalId} {
         allow read, delete: if isOwner(userId);
         allow create, update: if isOwner(userId)
           && isValidAmount('targetAmount')
-          && isValidString('title', 100);
+          && isValidAmount('currentAmount')
+          && isValidString('title', 100)
+          && isValidString('updatedAt', 64)
+          && isValidBool('isDeleted')
+          && (!('userId' in request.resource.data) || request.resource.data.userId == userId)
+          && hasSafeKeyCount(25);
       }
 
-      // Debts (Lend & Repay) collection: validates debt amounts & contact names
+      // Debts (Lend & Repay) collection: non-negative amounts & contact names
       match /debts/{debtId} {
         allow read, delete: if isOwner(userId);
         allow create, update: if isOwner(userId)
           && isValidAmount('amount')
-          && isValidString('personName', 100);
+          && isValidString('personName', 100)
+          && isValidString('notes', 500)
+          && isValidString('updatedAt', 64)
+          && isValidBool('isDeleted')
+          && (!('userId' in request.resource.data) || request.resource.data.userId == userId)
+          && hasSafeKeyCount(30);
       }
 
-      // Custom Categories collection: validates category name bounds and user ownership
+      // Custom Categories collection: bounded category name and user ownership
       match /categories/{categoryId} {
         allow read, delete: if isOwner(userId);
         allow create, update: if isOwner(userId)
           && isValidString('name', 50)
-          && (!('userId' in request.resource.data) || request.resource.data.userId == userId);
+          && isValidBool('isExpense')
+          && isValidBool('isCustom')
+          && isValidBool('isDeleted')
+          && isValidString('updatedAt', 64)
+          && (!('userId' in request.resource.data) || request.resource.data.userId == userId)
+          && hasSafeKeyCount(20);
       }
 
-      // Settings collection (Profile, preferences)
+      // Settings collection (Profile, preferences): bounded keys & profile lengths
       match /settings/{settingId} {
-        allow read, write: if isOwner(userId);
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && isValidString('name', 120)
+          && isValidString('email', 254)
+          && isValidString('language', 40)
+          && hasSafeKeyCount(40);
       }
     }
 
-    // Deny all other access globally (including unknown subcollections or root paths)
+    // Deny all other access globally (unknown subcollections or root paths)
     match /{document=**} {
       allow read, write: if false;
     }

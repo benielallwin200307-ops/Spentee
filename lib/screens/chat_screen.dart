@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../config/app_config.dart';
 import '../theme/app_theme.dart';
 import '../state/app_state.dart';
 import '../models/roast.dart';
@@ -671,8 +672,9 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
               ),
 
-            // Adaptive AdMob Banner
-            AdaptiveBannerAdWidget(adUnitId: getBannerAdUnitIdChat()),
+            // Hide banner ad while typing so the keyboard & composer never overlap messages
+            if (MediaQuery.viewInsetsOf(context).bottom == 0)
+              AdaptiveBannerAdWidget(adUnitId: getBannerAdUnitIdChat()),
 
             // 4. Fixed Message Composer (Screen 8)
             _buildComposer(appState),
@@ -1010,6 +1012,15 @@ class _ChatScreenState extends State<ChatScreen> {
                       fontSize: 12.5,
                       fontWeight: FontWeight.w400,
                       height: 1.35,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    AppConfig.financialDisclaimer,
+                    style: TextStyle(
+                      color: Color(0xFF8DA6B8),
+                      fontSize: 10.5,
+                      height: 1.3,
                     ),
                   ),
                 ],
@@ -2143,6 +2154,15 @@ class SuggestedPlanCard extends StatelessWidget {
             label: savings['label'] as String,
             amount: savings['amount'] as String,
             ratio: (savings['percent'] as num).toDouble(),
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            AppConfig.financialDisclaimer,
+            style: TextStyle(
+              color: Color(0xFF8DA6B8),
+              fontSize: 10.5,
+              height: 1.3,
+            ),
           ),
         ],
       ),

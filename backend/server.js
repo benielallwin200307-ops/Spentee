@@ -1,4 +1,7 @@
+'use strict';
+
 const path = require('path');
+const crypto = require('crypto');
 const express = require('express');
 const cors = require('cors');
 
@@ -9,9 +12,62 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const MODEL_NAME = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'spentee-41ec7';
+const ALLOW_UNAUTHENTICATED_DEV =
+  process.env.ALLOW_UNAUTHENTICATED_DEV === 'true' && process.env.NODE_ENV !== 'production';
 
-app.use(cors());
-app.use(express.json());
+const MAX_MESSAGE_LENGTH = 1500;
+const MAX_HISTORY_TURNS = 8;
+const MAX_TURN_LENGTH = 1500;
+const RATE_LIMIT_WINDOW_MS = 60 * 1000;
+const RATE_LIMIT_MAX_REQUESTS = 15;
+const rateBuckets = new Map();
+
+const FIREBASE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+let cachedCerts = null;
+let cachedCertsExpiry = 0;
+
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      // Native mobile apps & curl do not send an Origin header
+      if (!origin) return callback(null, true);
+      if (allowedOrigins.includes(origin)) return callback(null, true);
+      return callback(null, false);
+    },
+  })
+);
+
+app.use(express.json({ limit: '16kb' }));
+app.use((err, req, res, next) => {
+  if (err && err.type === 'entity.too.large') {
+    return res.status(413).json({
+      error: 'Payload Too Large',
+      message: 'Request exceeds maximum allowed size of 16 KB.',
+    });
+  }
+  if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
+    return res.status(400).json({
+      error: 'Bad Request',
+      message: 'Malformed JSON body.',
+    });
+  }
+  return next(err);
+});
 
 const isConfigured = Boolean(
   GEMINI_API_KEY &&
@@ -20,7 +76,102 @@ const isConfigured = Boolean(
   !GEMINI_API_KEY.includes('here')
 );
 
-// Health check endpoint
+function decodeBase64UrlJson(segment) {
+  const normalized = segment.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+  return JSON.parse(Buffer.from(padded, 'base64').toString('utf8'));
+}
+
+async function fetchFirebasePublicCerts() {
+  const now = Date.now();
+  if (cachedCerts && now < cachedCertsExpiry) {
+    return cachedCerts;
+  }
+  const resp = await fetch(FIREBASE_CERTS_URL);
+  if (!resp.ok) {
+    throw new Error('Failed to fetch Firebase signing certificates');
+  }
+  const cacheControl = resp.headers.get('cache-control') || '';
+  const match = cacheControl.match(/max-age=(\d+)/);
+  const maxAgeMs = match ? Number(match[1]) * 1000 : 3600 * 1000;
+  cachedCerts = await resp.json();
+  cachedCertsExpiry = now + maxAgeMs;
+  return cachedCerts;
+}
+
+/**
+ * Verifies a Firebase Auth RS256 ID Token without leaking credentials or trusting unsigned claims.
+ */
+async function verifyFirebaseIdToken(idToken) {
+  const parts = idToken.split('.');
+  if (parts.length !== 3) {
+    throw new Error('Malformed token');
+  }
+  const header = decodeBase64UrlJson(parts[0]);
+  const payload = decodeBase64UrlJson(parts[1]);
+
+  if (header.alg !== 'RS256' || !header.kid) {
+    throw new Error('Unsupported token signature algorithm');
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (
+    payload.aud !== FIREBASE_PROJECT_ID ||
+    payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}` ||
+    typeof payload.sub !== 'string' ||
+    !payload.sub ||
+    typeof payload.exp !== 'number' ||
+    payload.exp <= nowSec ||
+    typeof payload.iat !== 'number' ||
+    payload.iat > nowSec + 300
+  ) {
+    throw new Error('Invalid token claims');
+  }
+
+  const certs = await fetchFirebasePublicCerts();
+  const certPem = certs[header.kid];
+  if (!certPem) {
+    throw new Error('Signing certificate not found');
+  }
+
+  const signature = Buffer.from(
+    parts[2].replace(/-/g, '+').replace(/_/g, '/'),
+    'base64'
+  );
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${parts[0]}.${parts[1]}`);
+  verifier.end();
+  if (!verifier.verify(certPem, signature)) {
+    throw new Error('Invalid token signature');
+  }
+
+  return {
+    uid: payload.user_id || payload.sub,
+    emailVerified: Boolean(payload.email_verified),
+  };
+}
+
+function checkRateLimit(uid) {
+  const now = Date.now();
+  const timestamps = (rateBuckets.get(uid) || []).filter(
+    (t) => now - t < RATE_LIMIT_WINDOW_MS
+  );
+  if (timestamps.length >= RATE_LIMIT_MAX_REQUESTS) {
+    rateBuckets.set(uid, timestamps);
+    return {
+      allowed: false,
+      retryAfterSeconds: Math.max(
+        1,
+        Math.ceil((timestamps[0] + RATE_LIMIT_WINDOW_MS - now) / 1000)
+      ),
+    };
+  }
+  timestamps.push(now);
+  rateBuckets.set(uid, timestamps);
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
+// Health check endpoint (minimal status only, never exposes internal paths/keys)
 app.get('/health', (req, res) => {
   res.json({
     status: 'ok',
@@ -31,48 +182,95 @@ app.get('/health', (req, res) => {
   });
 });
 
-// Chat endpoint
+// Chat endpoint protected by Firebase ID token authentication
 app.post('/api/chat', async (req, res) => {
   try {
-    const { message, summary, history } = req.body;
+    const authHeader = req.headers.authorization || '';
+    const bearerParts = authHeader.trim().split(/\s+/);
+    const idToken =
+      bearerParts.length === 2 && bearerParts[0].toLowerCase() === 'bearer'
+        ? bearerParts[1].trim()
+        : null;
 
+    let verifiedUid;
+    if (idToken && idToken.length > 20) {
+      try {
+        const decoded = await verifyFirebaseIdToken(idToken);
+        verifiedUid = decoded.uid;
+      } catch (_) {
+        return res.status(401).json({
+          error: 'Unauthorized',
+          message: 'Session expired or invalid authentication token.',
+        });
+      }
+    } else if (ALLOW_UNAUTHENTICATED_DEV) {
+      verifiedUid = `dev_${req.ip || 'local'}`;
+    } else {
+      return res.status(401).json({
+        error: 'Unauthorized',
+        message: 'Authentication required. Please sign in to use Spentee AI.',
+      });
+    }
+
+    if (req.body && req.body.uid && req.body.uid !== verifiedUid) {
+      return res.status(403).json({
+        error: 'Forbidden',
+        message: 'User identity mismatch.',
+      });
+    }
+
+    const rateResult = checkRateLimit(verifiedUid);
+    if (!rateResult.allowed) {
+      res.setHeader('Retry-After', String(rateResult.retryAfterSeconds));
+      return res.status(429).json({
+        error: 'Rate Limit Exceeded',
+        message: 'Too many AI requests. Please wait a moment before trying again.',
+      });
+    }
+
+    const { message, summary, history } = req.body || {};
     if (!message || typeof message !== 'string' || !message.trim()) {
       return res.status(400).json({
         error: 'Bad Request',
         message: 'The "message" field is required and cannot be empty.',
       });
     }
+    if (message.trim().length > MAX_MESSAGE_LENGTH) {
+      return res.status(400).json({
+        error: 'Bad Request',
+        message: `Message exceeds the ${MAX_MESSAGE_LENGTH}-character limit.`,
+      });
+    }
 
     if (!isConfigured) {
       return res.status(503).json({
-        error: 'Backend Unconfigured',
-        message:
-          'Spentee AI secure backend is running, but GEMINI_API_KEY is not configured in backend/.env. Please configure your key to enable general AI conversations.',
+        error: 'Service Unavailable',
+        message: 'Spentee AI service is currently unavailable.',
         setupRequired: true,
       });
     }
 
-    // Build system instructions with strict relevance and constraint adherence
     const systemInstruction = `You are Spentee AI, a genuine, conversational, witty, and trustworthy AI assistant and personal finance companion.
 Your core rules:
 1. Direct and Relevant Answers: Always answer the user's specific question directly, accurately, and immediately.
 2. Adhere to Constraints: If the user specifies a length or format constraint (e.g. "Explain in one sentence", "in 3 bullets", "short summary"), you MUST strictly comply with that exact constraint.
-3. No Unsolicited Habit Lectures: When asked a conceptual, educational, or general question (e.g. "What is compound interest?", "What is an index fund?", "How does an SIP work?"), explain the concept directly. Do NOT pivot into unrequested personal financial habit reviews, unsolicited budgeting tips, or lectures about spending habits.
-4. Financial Literacy & Clarity: Cover financial literacy, tech, education, career, travel, and everyday topics with clear, structured markdown formatting.
-5. Risk & Uncertainty: Clearly communicate uncertainty on investment topics and NEVER guarantee returns.
-6. Context Sensitivity: Only reference the user's personal financial figures if the user explicitly asks for advice regarding their own spending, budgets, or savings.`;
+3. No Unsolicited Habit Lectures: When asked a conceptual, educational, or general question, explain the concept directly without unsolicited spending habit lectures.
+4. Risk & Uncertainty: Clearly communicate uncertainty on investment topics and NEVER guarantee returns.
+5. Context Sensitivity: Only reference personal financial figures if the user explicitly consented and asked about their own finances.
+6. Empathy & Respect: Never mock, shame, or suggest reducing essential family support, parents' expenses, healthcare, rent, utilities, or debt repayments.`;
 
-    // Construct request contents, ensuring turns alternate cleanly
     const contents = [];
-
-    // Filter history to ensure it strictly alternates and doesn't repeat the current message
     if (Array.isArray(history) && history.length > 0) {
       const pastTurns = history.filter(
-        (t) => t && t.text && typeof t.text === 'string' && t.text.trim().length > 0
+        (t) =>
+          t &&
+          t.text &&
+          typeof t.text === 'string' &&
+          t.text.trim().length > 0 &&
+          t.text.trim().length <= MAX_TURN_LENGTH
       );
 
-      // Take up to last 6 turns, dropping the last one if it is an identical duplicate of the current message
-      const slice = pastTurns.slice(-6);
+      const slice = pastTurns.slice(-MAX_HISTORY_TURNS);
       if (
         slice.length > 0 &&
         slice[slice.length - 1].role === 'user' &&
@@ -84,7 +282,6 @@ Your core rules:
       let lastRole = null;
       for (const turn of slice) {
         const role = turn.role === 'user' ? 'user' : 'model';
-        // Avoid consecutive duplicate roles to maintain valid multi-turn contract
         if (role !== lastRole) {
           contents.push({
             role: role,
@@ -94,23 +291,25 @@ Your core rules:
         }
       }
 
-      // Gemini multi-turn requires starting with 'user'
       while (contents.length > 0 && contents[0].role !== 'user') {
         contents.shift();
       }
-      // Gemini multi-turn requires ending with 'model' before we append the current 'user' turn
       while (contents.length > 0 && contents[contents.length - 1].role === 'user') {
         contents.pop();
       }
     }
 
-    // Build the prompt for the current turn
     let userPrompt = message.trim();
-    // Only prepend financial context if user has consented AND the query explicitly asks for personal advice/analysis
     if (summary && summary.consent === true && summary.include_in_prompt === true) {
-      const netSavings = summary.net_savings !== undefined ? `Net Savings: ₹${summary.net_savings}, ` : '';
-      const savingsRate = summary.savings_rate_percent !== undefined ? `Savings Rate: ${summary.savings_rate_percent}%, ` : '';
-      const highestCat = summary.highest_category ? `Highest Spending Category: ${summary.highest_category}, ` : '';
+      const netSavings =
+        summary.net_savings !== undefined ? `Net Savings: ₹${summary.net_savings}, ` : '';
+      const savingsRate =
+        summary.savings_rate_percent !== undefined
+          ? `Savings Rate: ${summary.savings_rate_percent}%, `
+          : '';
+      const highestCat = summary.highest_category
+        ? `Highest Spending Category: ${summary.highest_category}, `
+        : '';
       userPrompt = `[User Financial Context: Month: ${summary.month || 'Current'}, Monthly Spend: ₹${summary.monthly_spend_total || '0'}, Monthly Income: ₹${summary.monthly_income_total || '0'}, ${netSavings}${savingsRate}${highestCat}Top Outflows: ${JSON.stringify(summary.top_expense_categories_share || {})}]\n\nUser Question: ${userPrompt}`;
     }
 
@@ -129,17 +328,19 @@ Your core rules:
     let succeededReply = null;
     let succeededModel = null;
     let lastErrorStatus = 500;
-    let lastErrorMessage = 'Failed to generate response.';
 
     for (const activeModel of candidateModels) {
-      const endpointUrl = `https://generativelanguage.googleapis.com/v1beta/models/${activeModel}:generateContent?key=${GEMINI_API_KEY}`;
+      const endpointUrl = `https://generativelanguage.googleapis.com/v1beta/models/${activeModel}:generateContent`;
       const abortController = new AbortController();
       const timeoutHandle = setTimeout(() => abortController.abort(), 20000);
 
       try {
         const apiResponse = await fetch(endpointUrl, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': GEMINI_API_KEY,
+          },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemInstruction }] },
             contents: contents,
@@ -162,33 +363,21 @@ Your core rules:
           break;
         }
 
-        const errorText = await apiResponse.text();
-        let errorJson = {};
-        try {
-          errorJson = JSON.parse(errorText);
-        } catch (_) {}
-
         lastErrorStatus = apiResponse.status;
-        lastErrorMessage =
-          errorJson?.error?.message || `Upstream AI provider error (${apiResponse.status})`;
-        console.warn(`Model ${activeModel} returned ${apiResponse.status}: ${lastErrorMessage}`);
+        console.warn(`Upstream model ${activeModel} returned status ${apiResponse.status}`);
 
-        // If rate limit (429), fail fast to inform user
         if (apiResponse.status === 429) {
           return res.status(429).json({
             error: 'Rate Limit Exceeded',
-            message:
-              'Spentee AI backend reached its AI provider rate limit. Please retry in a moment.',
+            message: 'Spentee AI reached its upstream rate limit. Please retry in a moment.',
           });
         }
-        // If 503 (high demand) or 404 (unavailable), continue to next candidate model
       } catch (callErr) {
         if (callErr.name === 'AbortError') {
-          console.warn(`Model ${activeModel} timed out after 20s`);
           lastErrorStatus = 504;
-          lastErrorMessage = 'The AI model took too long to respond.';
+          console.warn(`Upstream model ${activeModel} timed out after 20s`);
         } else {
-          console.warn(`Model ${activeModel} network error:`, callErr.message);
+          console.warn(`Upstream network error on ${activeModel}`);
         }
       } finally {
         clearTimeout(timeoutHandle);
@@ -212,17 +401,10 @@ Your core rules:
 
     return res.status(502).json({
       error: 'AI Provider Error',
-      message: `Upstream AI provider error (${lastErrorStatus}): ${lastErrorMessage}`,
+      message: 'Spentee AI could not complete your request right now. Please try again later.',
     });
   } catch (err) {
-    if (err.name === 'AbortError') {
-      console.error('Gemini API Request timed out after 20s');
-      return res.status(504).json({
-        error: 'Gateway Timeout',
-        message: 'The AI model took too long to respond. Please retry your question.',
-      });
-    }
-    console.error('Server error in /api/chat:', err);
+    console.error('Unhandled error in /api/chat');
     return res.status(500).json({
       error: 'Internal Server Error',
       message: 'Failed to process AI chat query. Please try again.',
@@ -230,19 +412,19 @@ Your core rules:
   }
 });
 
-const server = app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Spentee AI Secure Proxy running on http://0.0.0.0:${PORT} (http://localhost:${PORT})`);
-  console.log(
-    `API Key Status: ${
-      GEMINI_API_KEY && GEMINI_API_KEY.length > 10 ? 'Configured ✅' : 'Missing ⚠️'
-    }`
-  );
-  console.log(`Configured Model: ${MODEL_NAME}`);
-});
+if (require.main === module) {
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Spentee AI Secure Proxy running on port ${PORT}`);
+    console.log(`API Key Status: ${isConfigured ? 'Configured' : 'Missing'}`);
+    console.log(`Configured Model: ${MODEL_NAME}`);
+  });
 
-process.on('SIGINT', () => {
-  server.close(() => process.exit(0));
-});
-process.on('SIGTERM', () => {
-  server.close(() => process.exit(0));
-});
+  process.on('SIGINT', () => {
+    server.close(() => process.exit(0));
+  });
+  process.on('SIGTERM', () => {
+    server.close(() => process.exit(0));
+  });
+}
+
+module.exports = { app, verifyFirebaseIdToken };

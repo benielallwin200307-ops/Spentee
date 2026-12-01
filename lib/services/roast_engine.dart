@@ -5,6 +5,7 @@ import '../models/savings_goal.dart';
 import '../models/transaction.dart';
 import 'financial_calculator.dart';
 import 'roast_library.dart';
+import 'sensitive_spending_classifier.dart';
 
 /// Computed financial intelligence metrics used to power personalized, rule-based roasts.
 class RoastCalculationData {
@@ -173,6 +174,12 @@ class RoastCalculationData {
 
     for (final tx in transactions) {
       if (!FinancialCalculator.isConsumptionExpense(tx)) continue;
+      if (SensitiveSpendingClassifier.isSensitiveCategory(
+        tx.category,
+        transactions: [tx],
+      )) {
+        continue;
+      }
       if (tx.date.year == currentYear && tx.date.month == currentMonth) {
         if (tx.amount <= 150) {
           smallPurchasesCount++;
@@ -378,6 +385,7 @@ class DynamicRoastEngine {
     DateTime? referenceDate,
   }) {
     final canonLang = RoastLibrary.normalizeLanguage(language);
+    final effectiveNow = referenceDate ?? DateTime.now();
     final langStaticRoasts = RoastLibrary.getRoastsForLanguage(canonLang, intensity: intensity);
     final templates = RoastLibrary.getDataDrivenTemplates(canonLang, intensity: intensity);
 
@@ -410,44 +418,127 @@ class DynamicRoastEngine {
     String fmt(double amt) =>
         RoastCalculationData.formatCurrency(amt, symbol: currencySymbol);
 
-    // ── Priority 1: Budget Overrun & Warnings ──────────────────────────────
-    if (calc.overrunBudget != null) {
-      final excessPct = max(1, calc.overrunExcessPercent.round());
+    // ── Priority 1: Budget Overrun & Warnings (Sensitive categories excluded) ──
+    final activePeriodBudgets = budgets
+        .where((b) =>
+            !b.isDeleted &&
+            b.year == effectiveNow.year &&
+            b.month == effectiveNow.month)
+        .where((b) => SensitiveSpendingClassifier.isRoastSafeCategory(
+              b.category,
+              transactions: transactions,
+            ))
+        .toList();
+
+    Budget? roastOverrunBudget = calc.overrunBudget != null &&
+            SensitiveSpendingClassifier.isRoastSafeCategory(
+              calc.overrunBudget!.category,
+              transactions: transactions,
+            )
+        ? calc.overrunBudget
+        : null;
+    double roastOverrunAmount = calc.overrunAmount;
+    double roastOverrunRatio = calc.overrunRatio;
+    double roastOverrunExcessRatio = calc.overrunExcessRatio;
+
+    if (roastOverrunBudget == null) {
+      double bestDiff = 0.0;
+      for (final b in activePeriodBudgets) {
+        if (b.limitAmount <= 0) continue;
+        final spent = b.calculateSpent(transactions);
+        if (spent > b.limitAmount && (spent - b.limitAmount) > bestDiff) {
+          bestDiff = spent - b.limitAmount;
+          roastOverrunAmount = bestDiff;
+          roastOverrunRatio = spent / b.limitAmount;
+          roastOverrunExcessRatio = bestDiff / b.limitAmount;
+          roastOverrunBudget = b;
+        }
+      }
+    }
+
+    Budget? roastNearLimitBudget = calc.nearLimitBudget != null &&
+            SensitiveSpendingClassifier.isRoastSafeCategory(
+              calc.nearLimitBudget!.category,
+              transactions: transactions,
+            )
+        ? calc.nearLimitBudget
+        : null;
+    double roastNearLimitRatio = calc.nearLimitRatio;
+    double roastNearLimitRemaining = calc.nearLimitRemaining;
+
+    if (roastOverrunBudget == null && roastNearLimitBudget == null) {
+      double bestRatio = 0.0;
+      for (final b in activePeriodBudgets) {
+        if (b.limitAmount <= 0) continue;
+        final spent = b.calculateSpent(transactions);
+        final ratio = spent / b.limitAmount;
+        if (spent <= b.limitAmount && ratio >= 0.8 && ratio > bestRatio) {
+          bestRatio = ratio;
+          roastNearLimitRatio = ratio;
+          roastNearLimitRemaining = b.limitAmount - spent;
+          roastNearLimitBudget = b;
+        }
+      }
+    }
+
+    if (roastOverrunBudget != null) {
+      final excessPct = max(1, (roastOverrunExcessRatio * 100).round());
       final placeholders = {
-        'category': calc.overrunBudget!.category,
-        'amount': fmt(calc.overrunAmount),
-        'budget': fmt(calc.overrunBudget!.limitAmount),
-        'percentage': '${(calc.overrunRatio * 100).round()}%',
+        'category': roastOverrunBudget.category,
+        'amount': fmt(roastOverrunAmount),
+        'budget': fmt(roastOverrunBudget.limitAmount),
+        'percentage': '${(roastOverrunRatio * 100).round()}%',
         'over_percentage': '$excessPct%',
         'budget_remaining': fmt(0.0),
         'period': 'this month',
       };
       situationContexts.add(MapEntry(RoastCategory.budgetOverrun, placeholders));
       situationContexts.add(MapEntry(RoastCategory.budgetOverspending, placeholders));
-    } else if (calc.nearLimitBudget != null) {
+    } else if (roastNearLimitBudget != null) {
       final placeholders = {
-        'category': calc.nearLimitBudget!.category,
-        'amount': fmt(calc.nearLimitBudget!.calculateSpent(transactions)),
-        'budget': fmt(calc.nearLimitBudget!.limitAmount),
-        'percentage': '${(calc.nearLimitRatio * 100).round()}%',
-        'budget_remaining': fmt(calc.nearLimitRemaining),
+        'category': roastNearLimitBudget.category,
+        'amount': fmt(roastNearLimitBudget.calculateSpent(transactions)),
+        'budget': fmt(roastNearLimitBudget.limitAmount),
+        'percentage': '${(roastNearLimitRatio * 100).round()}%',
+        'budget_remaining': fmt(roastNearLimitRemaining),
         'period': 'this month',
       };
       situationContexts.add(MapEntry(RoastCategory.budgetOverrun, placeholders));
       situationContexts.add(MapEntry(RoastCategory.budgetOverspending, placeholders));
     }
 
-    // ── Priority 2: Category Dominance ──────────────────────────────────────
-    final activeTopCat = calc.topCategoryMonth.isNotEmpty
-        ? calc.topCategoryMonth
-        : calc.topCategoryWeek;
-    final activeTopAmt = calc.topCategoryMonth.isNotEmpty
-        ? calc.topCategoryMonthAmount
-        : calc.topCategoryWeekAmount;
-    final activeTopRatio = calc.topCategoryMonth.isNotEmpty
-        ? calc.topCategoryMonthRatio
-        : calc.topCategoryWeekRatio;
-    final periodStr = calc.topCategoryMonth.isNotEmpty ? 'this month' : 'this week';
+    // ── Priority 2: Category Dominance (Sensitive & ambiguous categories protected) ──
+    String pickSafeTopCategory(Map<String, double> sums) {
+      String bestCat = '';
+      double bestAmt = 0.0;
+      sums.forEach((cat, amt) {
+        if (amt > bestAmt &&
+            SensitiveSpendingClassifier.isRoastSafeCategory(
+              cat,
+              transactions: transactions,
+            )) {
+          bestAmt = amt;
+          bestCat = cat;
+        }
+      });
+      return bestCat;
+    }
+
+    final safeTopMonthCat = pickSafeTopCategory(calc.categorySumsMonth);
+    final safeTopWeekCat = pickSafeTopCategory(calc.categorySumsWeek);
+    final activeTopCat =
+        safeTopMonthCat.isNotEmpty ? safeTopMonthCat : safeTopWeekCat;
+    final activeTopAmt = safeTopMonthCat.isNotEmpty
+        ? (calc.categorySumsMonth[safeTopMonthCat] ?? 0.0)
+        : (calc.categorySumsWeek[safeTopWeekCat] ?? 0.0);
+    final activeTopRatio = safeTopMonthCat.isNotEmpty
+        ? (calc.thisMonthExpense > 0
+            ? (activeTopAmt / calc.thisMonthExpense).clamp(0.0, 1.0)
+            : 0.0)
+        : (calc.thisWeekExpense > 0
+            ? (activeTopAmt / calc.thisWeekExpense).clamp(0.0, 1.0)
+            : 0.0);
+    final periodStr = safeTopMonthCat.isNotEmpty ? 'this month' : 'this week';
     final lowerCat = activeTopCat.toLowerCase();
 
     // Food & Dining
@@ -562,12 +653,16 @@ class DynamicRoastEngine {
       ));
     }
 
-    // Lifestyle & Self-care
-    final isLifestyle = lowerCat.contains('life') ||
-        lowerCat.contains('spa') ||
-        lowerCat.contains('salon') ||
-        lowerCat.contains('beauty') ||
-        lowerCat.contains('care');
+    // Lifestyle & Self-care (never match medical/healthcare or sensitive categories)
+    final isLifestyle = activeTopCat.isNotEmpty &&
+        !SensitiveSpendingClassifier.isSensitiveCategory(
+          activeTopCat,
+          transactions: transactions,
+        ) &&
+        (lowerCat.contains('life') ||
+            lowerCat.contains('spa') ||
+            lowerCat.contains('salon') ||
+            lowerCat.contains('beauty'));
     if (isLifestyle) {
       situationContexts.add(MapEntry(
         RoastCategory.lifestyle,
@@ -739,9 +834,26 @@ class DynamicRoastEngine {
       }
     }
 
-    // Fallback: If no situation specifically matched, return all available roasts of this language & intensity
+    // Fallback: When user spending is sensitive or no specific template matched,
+    // use only neutral/supportive roasts without mocking protected categories.
     if (candidates.isEmpty) {
-      candidates.addAll(langStaticRoasts);
+      const neutralSituations = {
+        RoastCategory.withinBudget,
+        RoastCategory.goalReached,
+        RoastCategory.disciplinedFrugal,
+        RoastCategory.improvingSavings,
+        RoastCategory.spendingImproved,
+        RoastCategory.savingsHabits,
+        RoastCategory.monthlySpendingBehaviour,
+      };
+      final safeFallbacks = langStaticRoasts
+          .where((r) => neutralSituations.contains(r.situation))
+          .toList();
+      if (safeFallbacks.isNotEmpty) {
+        candidates.addAll(safeFallbacks);
+      } else {
+        candidates.add(RoastLibrary.getOnboardingRoast(canonLang, intensity: intensity));
+      }
     }
 
     return candidates;

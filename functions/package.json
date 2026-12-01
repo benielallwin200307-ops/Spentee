@@ -1,0 +1,15 @@
+{
+  "name": "spentee-ai-functions",
+  "description": "Firebase Cloud Functions proxy for Spentee AI with Firebase Auth token verification, rate limiting, and secret management.",
+  "engines": {
+    "node": "20"
+  },
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test test/proxy.test.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.1",
+    "firebase-functions": "^6.2.0"
+  }
+}

@@ -1088,17 +1088,41 @@ class ProfileScreen extends StatelessWidget {
       if (context.mounted) {
         Navigator.pop(context); // Close loading dialog
 
-        if (e is FirebaseAuthException && e.code == 'requires-recent-login') {
+        if (e is FirebaseAuthException && e.code == 'reauth-cancelled') {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Verification cancelled. Your account and data were not modified.'),
+              backgroundColor: Color(0xFF1E3842),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+          return;
+        }
+
+        if (e is FirebaseAuthException &&
+            (e.code == 'requires-recent-login' ||
+                e.code == 'wrong-password' ||
+                e.code == 'invalid-credential')) {
           final currentUser = AuthService.instance.currentUser;
-          final providers = currentUser?.providerData.map((p) => p.providerId).toList() ?? [];
+          final providers =
+              currentUser?.providerData.map((p) => p.providerId).toList() ?? [];
 
           if (providers.contains('password')) {
+            if (e.code != 'requires-recent-login') {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(AuthService.getErrorMessage(e)),
+                  backgroundColor: const Color(0xFFFF4D6D),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+            }
             _showPasswordReauthDialog(context, appState);
             return;
           }
         }
 
-        // Display error dialog and allow retry
+        // Display error dialog and allow retry (cloud/local data preserved)
         _showDeletionErrorDialog(context, appState, e);
       }
     }

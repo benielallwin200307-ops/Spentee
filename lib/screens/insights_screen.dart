@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../config/app_config.dart';
 import '../models/budget.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
@@ -1310,6 +1311,17 @@ class _InsightsScreenState extends State<InsightsScreen> {
                             color: Color(0xFFB0C0D0),
                             fontSize: 11.5,
                             height: 1.35,
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 5),
+                        const Text(
+                          AppConfig.financialDisclaimer,
+                          style: TextStyle(
+                            color: Color(0xFF7E96AA),
+                            fontSize: 10,
+                            height: 1.25,
                           ),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,

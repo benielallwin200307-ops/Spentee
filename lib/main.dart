@@ -3,6 +3,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'theme/app_theme.dart';
 import 'state/app_state.dart';
 import 'screens/splash_screen.dart';
+import 'screens/email_verification_screen.dart';
 import 'screens/main_shell.dart';
 import 'services/notification_service.dart';
 import 'services/auth_service.dart';
@@ -103,7 +104,9 @@ class _SpenteeAppState extends State<SpenteeApp> with WidgetsBindingObserver {
         debugShowCheckedModeBanner: false,
         theme: AppTheme.darkTheme,
         home: _appState.isAuthenticated
-            ? const MainShell()
+            ? (_appState.requiresEmailVerification
+                ? const EmailVerificationScreen()
+                : const MainShell())
             : const SplashScreen(),
       ),
     );

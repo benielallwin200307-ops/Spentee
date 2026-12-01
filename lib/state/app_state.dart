@@ -176,6 +176,8 @@ class AppState extends ChangeNotifier {
         } else if (user != null) {
           final bool isDifferentUser = (!_isAuthenticated || _userUid != user.uid);
           _isAuthenticated = true;
+          _requiresEmailVerification =
+              AuthService.shouldEnforceVerificationForUser(user);
           _userUid = user.uid;
           _userEmail = user.email ?? _userEmail;
           if (user.displayName != null && user.displayName!.isNotEmpty) {
@@ -188,23 +190,61 @@ class AppState extends ChangeNotifier {
           }
           if (isDifferentUser) {
             _resetCategoriesToDefaults();
-            await _promoteOfflineData(user.uid);
+            if (!_requiresEmailVerification) {
+              await _promoteOfflineData(user.uid);
+            }
             await loadTransactionsFromStorage();
             await loadBudgetsFromStorage();
             await loadSavingsGoalsFromStorage();
             await loadDebtsFromStorage();
             await loadCategoriesFromStorage();
+            await loadChatSessionsFromDisk();
             await ensureMonthlyBudgetsInitialized();
             refreshRoast();
             notifyListeners();
           }
-          _initSync();
+          if (!_requiresEmailVerification) {
+            _initSync();
+          }
         }
       });
     } catch (e) {
       debugPrint('Auth listener init error: $e');
     }
   }
+
+  bool _requiresEmailVerification = false;
+  bool get requiresEmailVerification =>
+      _requiresEmailVerification ||
+      AuthService.instance.isCurrentUserVerificationPending;
+
+  @visibleForTesting
+  void setEmailVerificationPendingForTesting(bool pending) {
+    _requiresEmailVerification = pending;
+    notifyListeners();
+  }
+
+  Future<bool> refreshEmailVerificationStatus() async {
+    final verified = await AuthService.instance.reloadAndCheckEmailVerified();
+    if (verified) {
+      _requiresEmailVerification = false;
+      if (_userUid.isNotEmpty && !_userUid.startsWith('local_')) {
+        await _promoteOfflineData(_userUid);
+        _initSync();
+      }
+      notifyListeners();
+    }
+    return verified;
+  }
+
+  @visibleForTesting
+  Future<void> Function(String uid, String? password)? testReauthHandler;
+
+  @visibleForTesting
+  Future<void> Function(String uid)? testRemoteDataDeleteHandler;
+
+  @visibleForTesting
+  Future<void> Function(String uid, String? password)? testAuthDeleteHandler;
 
   /// Testing helper to initialize sync handlers with a dummy user UID
   @visibleForTesting
@@ -216,7 +256,11 @@ class AppState extends ChangeNotifier {
 
   /// Initialize Firestore sync: set up callbacks and start real-time listeners.
   void _initSync() {
-    if (_userUid.isEmpty || _userUid.startsWith('local_')) return;
+    if (_userUid.isEmpty ||
+        _userUid.startsWith('local_') ||
+        requiresEmailVerification) {
+      return;
+    }
 
     final sync = SyncService.instance;
     sync.setActiveUid(_userUid);
@@ -640,11 +684,17 @@ class AppState extends ChangeNotifier {
   Future<void> logout() async {
     SyncService.instance.stopListening();
     try {
+      await NotificationService.instance.cancelAll();
+    } catch (e) {
+      debugPrint('Notification cancel error on logout: $e');
+    }
+    try {
       await AuthService.instance.signOut();
     } catch (e) {
       debugPrint('Sign out error: $e');
     }
     _isAuthenticated = false;
+    _requiresEmailVerification = false;
     _userUid = '';
     _transactions.clear();
     _openingBalance = 0.0;
@@ -654,6 +704,10 @@ class AppState extends ChangeNotifier {
     _initializedBudgetMonths.clear();
     _savingsGoals.clear();
     _debts.clear();
+    _chatMessages.clear();
+    _chatHistorySessions.clear();
+    _userConsentedToDataAnalysis = false;
+    _recentRoastIds.clear();
     _resetCategoriesToDefaults();
     refreshRoast();
     notifyListeners();
@@ -661,33 +715,59 @@ class AppState extends ChangeNotifier {
   }
 
   /// Permanently deletes the authenticated user's account and associated data:
-  /// 1. Remote Firestore subcollections and root document are deleted first while user is authenticated.
-  /// 2. Firebase Authentication user account is deleted (handling reauthentication).
-  /// 3. Local data files, backup files, and memory state for this user are completely wiped.
-  /// 4. Profile file is updated with this user removed, and state reset to clean unauthenticated state.
+  /// 1. Reauthentication / recent-login check runs FIRST before modifying cloud or local data.
+  /// 2. Remote Firestore subcollections and root document are deleted while authenticated.
+  /// 3. Firebase Authentication user account is deleted.
+  /// 4. Real-time listeners & scheduled notifications are cancelled.
+  /// 5. Local data files, backup files, chat history, and in-memory state are wiped.
+  /// Note: On any failure before completion, local data is preserved so the user can retry safely.
   Future<void> deleteAccount({String? passwordForReauth}) async {
     final uid = _userUid;
 
-    // 1. If user is authenticated with Firebase, delete remote cloud data first
     if (uid.isNotEmpty && !uid.startsWith('local_')) {
-      await SyncService.instance.deleteAllUserData(uid);
-      await AuthService.instance.deleteAccount(passwordForReauth: passwordForReauth);
+      if (testReauthHandler != null) {
+        await testReauthHandler!(uid, passwordForReauth);
+      } else {
+        await AuthService.instance.reauthenticateForDeletion(
+          passwordForReauth: passwordForReauth,
+        );
+      }
+
+      if (testRemoteDataDeleteHandler != null) {
+        await testRemoteDataDeleteHandler!(uid);
+      } else {
+        await SyncService.instance.deleteAllUserData(uid);
+      }
+
+      if (testAuthDeleteHandler != null) {
+        await testAuthDeleteHandler!(uid, passwordForReauth);
+      } else {
+        await AuthService.instance.deleteAccount(
+          passwordForReauth: passwordForReauth,
+        );
+      }
     }
 
-    // 2. Stop real-time synchronization listeners
+    // Stop real-time synchronization and scheduled notifications
     SyncService.instance.stopListening();
+    try {
+      await NotificationService.instance.cancelAll();
+    } catch (e) {
+      debugPrint('Notification cancel error on delete: $e');
+    }
 
-    // 3. Delete local partitioned files and backups for this user
-    await _deleteLocalUserFiles(uid);
-
-    // 4. Clean user entry from userProfiles
+    // Remove user profile metadata BEFORE local cleanup so profile backup rule is exact
     if (uid.isNotEmpty) {
       _userProfiles.remove(uid);
       _legacyUserUids.remove(uid);
     }
 
-    // 5. Reset in-memory state
+    // Delete local partitioned files, chat history, and backups for this user
+    await _deleteLocalUserFiles(uid);
+
+    // Reset in-memory state completely
     _isAuthenticated = false;
+    _requiresEmailVerification = false;
     _userUid = '';
     _userName = 'User';
     _userEmail = '';
@@ -699,19 +779,24 @@ class AppState extends ChangeNotifier {
     _initializedBudgetMonths.clear();
     _savingsGoals.clear();
     _debts.clear();
+    _chatMessages.clear();
+    _chatHistorySessions.clear();
+    _userConsentedToDataAnalysis = false;
     _resetCategoriesToDefaults();
     _recentRoastIds.clear();
     refreshRoast();
 
-    // 6. Save unauthenticated clean state to disk
+    // Save clean state to disk
     await saveToStorage();
     notifyListeners();
   }
 
-  /// Delete all local storage files and .bak backups associated with a user UID.
+  /// Delete all local storage files, chat history, and .bak backups associated with a user UID.
   Future<void> _deleteLocalUserFiles(String uid) async {
     if (uid.isEmpty) return;
     try {
+      await AiChatService.instance.deleteChatHistoryFiles(uid: uid);
+
       final dir = await _getAppStorageDirectory();
       if (dir == null || !await dir.exists()) return;
 
@@ -3327,7 +3412,7 @@ class AppState extends ChangeNotifier {
       List.unmodifiable(_chatHistorySessions);
 
   Future<void> loadChatSessionsFromDisk() async {
-    final sessions = await AiChatService.instance.loadSessions();
+    final sessions = await AiChatService.instance.loadSessions(uid: _userUid);
     _chatHistorySessions = sessions;
     notifyListeners();
   }
@@ -3359,7 +3444,10 @@ class AppState extends ChangeNotifier {
       _chatHistorySessions.insert(0, session);
     }
 
-    await AiChatService.instance.saveSessions(_chatHistorySessions);
+    await AiChatService.instance.saveSessions(
+      _chatHistorySessions,
+      uid: _userUid,
+    );
     notifyListeners();
   }
 
@@ -3509,7 +3597,10 @@ class AppState extends ChangeNotifier {
 
   Future<void> deleteChatSession(String sessionId) async {
     _chatHistorySessions.removeWhere((s) => s.id == sessionId);
-    await AiChatService.instance.saveSessions(_chatHistorySessions);
+    await AiChatService.instance.saveSessions(
+      _chatHistorySessions,
+      uid: _userUid,
+    );
     if (_currentSessionId == sessionId) {
       startNewChat();
     }
@@ -3518,7 +3609,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> clearAllChatHistory() async {
     _chatHistorySessions.clear();
-    await AiChatService.instance.saveSessions([]);
+    await AiChatService.instance.saveSessions([], uid: _userUid);
     startNewChat();
   }
 

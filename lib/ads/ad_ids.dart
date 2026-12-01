@@ -1,21 +1,82 @@
-// AdMob IDs for Spentee
-// Switch `kUseProductionAds` to true for a production build.
+import 'package:flutter/foundation.dart';
 
-const bool kUseProductionAds = false; // <- toggle before release
+/// AdMob IDs and build-mode configuration for Spentee.
+///
+/// Debug/profile builds strictly use Google's official test App ID and banner
+/// unit IDs. Release builds read production IDs provided via `--dart-define`
+/// (and fall back to explicit non-loadable placeholders so test IDs can never
+/// leak into Play Store releases).
+class AdIds {
+  AdIds._();
 
-// Test IDs (Google provided)
-const String kTestAppId = 'ca-app-pub-3940256099942544~3347511713';
-const String kTestBannerHome = 'ca-app-pub-3940256099942544/6300978111';
-const String kTestBannerInsights = 'ca-app-pub-3940256099942544/6300978111';
-const String kTestBannerChat = 'ca-app-pub-3940256099942544/6300978111';
+  /// Google-provided official AdMob test IDs for development & testing only.
+  static const String testAppId = 'ca-app-pub-3940256099942544~3347511713';
+  static const String testBannerUnitId = 'ca-app-pub-3940256099942544/6300978111';
 
-// Production IDs (provided by the user)
-const String kProdAppId = 'ca-app-pub-9526005860341067~7604632541';
-const String kProdBannerHome = 'ca-app-pub-9526005860341067/7221489161';
-const String kProdBannerInsights = 'ca-app-pub-9526005860341067/2678797822';
-const String kProdBannerChat = 'ca-app-pub-9526005860341067/9052634485';
+  /// Explicit release placeholders (supply real AdMob Console IDs at release build time).
+  static const String productionAppIdPlaceholder = 'YOUR_PRODUCTION_ADMOB_APP_ID';
+  static const String productionBannerHomePlaceholder =
+      'YOUR_PRODUCTION_BANNER_HOME_AD_UNIT_ID';
+  static const String productionBannerInsightsPlaceholder =
+      'YOUR_PRODUCTION_BANNER_INSIGHTS_AD_UNIT_ID';
+  static const String productionBannerChatPlaceholder =
+      'YOUR_PRODUCTION_BANNER_CHAT_AD_UNIT_ID';
 
-String getAppId() => kUseProductionAds ? kProdAppId : kTestAppId;
-String getBannerAdUnitIdHome() => kUseProductionAds ? kProdBannerHome : kTestBannerHome;
-String getBannerAdUnitIdInsights() => kUseProductionAds ? kProdBannerInsights : kTestBannerInsights;
-String getBannerAdUnitIdChat() => kUseProductionAds ? kProdBannerChat : kTestBannerChat;
+  static const String _prodAppId = String.fromEnvironment(
+    'ADMOB_PROD_APP_ID',
+    defaultValue: productionAppIdPlaceholder,
+  );
+  static const String _prodBannerHome = String.fromEnvironment(
+    'ADMOB_BANNER_HOME',
+    defaultValue: productionBannerHomePlaceholder,
+  );
+  static const String _prodBannerInsights = String.fromEnvironment(
+    'ADMOB_BANNER_INSIGHTS',
+    defaultValue: productionBannerInsightsPlaceholder,
+  );
+  static const String _prodBannerChat = String.fromEnvironment(
+    'ADMOB_BANNER_CHAT',
+    defaultValue: productionBannerChatPlaceholder,
+  );
+
+  /// True in release builds unless overridden for testing.
+  static bool get useProductionAds => kReleaseMode;
+
+  static bool isTestAdId(String id) => id.contains('3940256099942544');
+
+  static bool isPlaceholderAdId(String id) =>
+      id.trim().isEmpty || id.startsWith('YOUR_PRODUCTION_');
+
+  /// Validates whether an ad unit ID should be passed to the MobileAds SDK.
+  static bool isValidAdUnitForLoad(
+    String adUnitId, {
+    bool isRelease = kReleaseMode,
+  }) {
+    final trimmed = adUnitId.trim();
+    if (isPlaceholderAdId(trimmed)) return false;
+    if (isRelease && isTestAdId(trimmed)) return false;
+    return RegExp(r'^ca-app-pub-\d+/\d+$').hasMatch(trimmed);
+  }
+
+  static String getAppId({bool isRelease = kReleaseMode}) =>
+      isRelease ? _prodAppId : testAppId;
+
+  static String getBannerAdUnitIdHome({bool isRelease = kReleaseMode}) =>
+      isRelease ? _prodBannerHome : testBannerUnitId;
+
+  static String getBannerAdUnitIdInsights({bool isRelease = kReleaseMode}) =>
+      isRelease ? _prodBannerInsights : testBannerUnitId;
+
+  static String getBannerAdUnitIdChat({bool isRelease = kReleaseMode}) =>
+      isRelease ? _prodBannerChat : testBannerUnitId;
+}
+
+const String kTestAppId = AdIds.testAppId;
+const String kTestBannerHome = AdIds.testBannerUnitId;
+const String kTestBannerInsights = AdIds.testBannerUnitId;
+const String kTestBannerChat = AdIds.testBannerUnitId;
+
+String getAppId() => AdIds.getAppId();
+String getBannerAdUnitIdHome() => AdIds.getBannerAdUnitIdHome();
+String getBannerAdUnitIdInsights() => AdIds.getBannerAdUnitIdInsights();
+String getBannerAdUnitIdChat() => AdIds.getBannerAdUnitIdChat();

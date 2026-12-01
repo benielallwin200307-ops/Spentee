@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../config/app_config.dart';
 import '../theme/app_theme.dart';
 
 /// Help & Support Screen featuring interactive FAQ accordions and direct contact support.
@@ -21,7 +22,7 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
     _FaqItem(
       question: 'Is my financial data secure and private?',
       answer:
-          'Your financial information is associated with your account. Spentee stores data locally on your device and uses Firebase to sync your information across devices when connected to the internet. Spentee does not access your SMS messages to track transactions.',
+          'Your financial information is stored locally on your device and synchronized with Firebase Cloud Firestore when you are signed in and verified. Spentee does not access your SMS messages or request bank logins.',
       category: 'Privacy',
     ),
     _FaqItem(
@@ -45,7 +46,7 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
     _FaqItem(
       question: 'How does Spentee AI work?',
       answer:
-          'Spentee AI helps you understand your financial activity, analyse spending, check budgets and discover ways to save money. It focuses on money-related questions and uses your available financial data to provide relevant insights.',
+          'Spentee AI computes your personal spending totals, budgets, and insights locally on your device. General financial education questions connect through our authenticated Firebase AI proxy, and high-level spending summaries are included only when you give explicit permission. Outputs are educational and not financial advice.',
       category: 'AI Assistant',
     ),
     _FaqItem(
@@ -63,7 +64,7 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
     _FaqItem(
       question: 'What happens if I delete my account?',
       answer:
-          'Deleting your account is intended to permanently remove your account and associated financial data. This action cannot be undone. Make sure you export or save any information you want to keep before proceeding.',
+          'Deleting your account permanently removes your Firebase Auth account, Firestore cloud records, and local device storage after confirming your credentials. This action cannot be undone. Keep a personal note of any information you want to retain before proceeding.',
       category: 'Account',
     ),
     _FaqItem(
@@ -77,7 +78,7 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
   int? _expandedIndex = 0;
 
   void _copySupportEmail() {
-    Clipboard.setData(const ClipboardData(text: 'support@spentee.app'));
+    Clipboard.setData(const ClipboardData(text: AppConfig.supportEmail));
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Row(
@@ -86,7 +87,7 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
             SizedBox(width: 10),
             Flexible(
               child: Text(
-                'Copied support@spentee.app to clipboard!',
+                'Copied ${AppConfig.supportEmail} to clipboard!',
                 style: TextStyle(fontWeight: FontWeight.w600),
                 overflow: TextOverflow.ellipsis,
               ),

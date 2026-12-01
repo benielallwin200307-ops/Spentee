@@ -1,0 +1,11 @@
+rules_version = '2';
+
+// Firebase Storage is intentionally disabled because Spentee stores financial
+// data locally on device and in Cloud Firestore rather than Cloud Storage buckets.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

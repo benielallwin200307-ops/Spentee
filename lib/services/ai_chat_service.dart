@@ -1,12 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
+import '../config/backend_config.dart';
 import '../models/budget.dart';
 import '../models/lent_borrowed_record.dart';
 import '../models/roast.dart';
 import '../models/savings_goal.dart';
 import '../models/transaction.dart';
-import '../config/backend_config.dart';
 import 'financial_intelligence_engine.dart';
 
 /// Service managing Spentee AI responses, local storage of chat sessions,
@@ -15,33 +17,51 @@ class AiChatService {
   AiChatService._();
   static final AiChatService instance = AiChatService._();
 
-  // Storage file helper for local chat history
-  Future<File?> _getHistoryFile() async {
+  /// Optional test hook for providing a mock Firebase ID token in unit tests.
+  @visibleForTesting
+  Future<String?> Function()? testIdTokenProvider;
+
+  String _chatHistoryFilename(String? uid) {
+    final safeUid = (uid ?? '').trim().replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '');
+    if (safeUid.isEmpty) {
+      return 'spentee_chat_history.json';
+    }
+    return 'spentee_chat_history_$safeUid.json';
+  }
+
+  Future<Directory?> _resolveStorageDirectory() async {
     try {
       final androidFiles = Directory('/data/user/0/com.spentee.spentee/files');
       if (await androidFiles.exists()) {
-        return File('${androidFiles.path}/spentee_chat_history.json');
+        return androidFiles;
       }
       final androidAppFlutter =
           Directory('/data/user/0/com.spentee.spentee/app_flutter');
       if (await androidAppFlutter.exists()) {
-        return File('${androidAppFlutter.path}/spentee_chat_history.json');
+        return androidAppFlutter;
       }
       final localDir = Directory('.spentee_storage');
       if (!await localDir.exists()) {
         await localDir.create(recursive: true);
       }
-      return File('${localDir.path}/spentee_chat_history.json');
+      return localDir;
     } catch (e) {
       debugPrint('Chat history storage error: $e');
       return null;
     }
   }
 
+  // Storage file helper for local chat history partitioned per account UID.
+  Future<File?> _getHistoryFile({String? uid}) async {
+    final dir = await _resolveStorageDirectory();
+    if (dir == null) return null;
+    return File('${dir.path}/${_chatHistoryFilename(uid)}');
+  }
+
   /// Load all saved sessions from local disk.
-  Future<List<ChatSession>> loadSessions() async {
+  Future<List<ChatSession>> loadSessions({String? uid}) async {
     try {
-      final file = await _getHistoryFile();
+      final file = await _getHistoryFile(uid: uid);
       if (file != null && await file.exists()) {
         final content = await file.readAsString();
         if (content.trim().isNotEmpty) {
@@ -58,9 +78,9 @@ class AiChatService {
   }
 
   /// Save all sessions to local disk.
-  Future<void> saveSessions(List<ChatSession> sessions) async {
+  Future<void> saveSessions(List<ChatSession> sessions, {String? uid}) async {
     try {
-      final file = await _getHistoryFile();
+      final file = await _getHistoryFile(uid: uid);
       if (file == null) return;
       final data = sessions.map((s) => s.toJson()).toList();
       await file.writeAsString(jsonEncode(data));
@@ -69,8 +89,27 @@ class AiChatService {
     }
   }
 
+  /// Deletes persisted local chat history files for [uid] and legacy unpartitioned history.
+  Future<void> deleteChatHistoryFiles({String? uid}) async {
+    try {
+      final dir = await _resolveStorageDirectory();
+      if (dir == null) return;
+      final targets = <File>[
+        File('${dir.path}/spentee_chat_history.json'),
+        if (uid != null && uid.trim().isNotEmpty)
+          File('${dir.path}/${_chatHistoryFilename(uid)}'),
+      ];
+      for (final f in targets) {
+        if (await f.exists()) {
+          await f.delete();
+        }
+      }
+    } catch (e) {
+      debugPrint('Failed to delete chat history files: $e');
+    }
+  }
+
   /// Central resolved backend URL for Spentee AI.
-  /// Android Emulator strictly uses http://10.0.2.2:3000 (never 127.0.0.1).
   String getBackendUrl([String? urlOverride]) {
     return BackendConfig.getDefaultBackendUrl(urlOverride);
   }
@@ -88,16 +127,27 @@ class AiChatService {
   /// Check backend health status against the central resolved URL.
   Future<Map<String, dynamic>> checkBackendHealth([String? urlOverride]) async {
     final baseUrl = await BackendConfig.getResolvedBackendUrl(urlOverride);
+    if (!BackendConfig.isValidForCurrentBuild(baseUrl)) {
+      return {
+        'status': 'invalid_configuration',
+        'isOnline': false,
+      };
+    }
     HttpClient? client;
     try {
       client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
-      final request = await client.getUrl(Uri.parse('$baseUrl/health'));
+      final normalized = baseUrl.endsWith('/')
+          ? baseUrl.substring(0, baseUrl.length - 1)
+          : baseUrl;
+      final healthUri = normalized.endsWith('/spenteeAiChat')
+          ? Uri.parse(normalized)
+          : Uri.parse('$normalized/health');
+      final request = await client.getUrl(healthUri);
       final response =
           await request.close().timeout(const Duration(seconds: 5));
       if (response.statusCode == 200) {
         final body = await response.transform(utf8.decoder).join();
         final data = jsonDecode(body) as Map<String, dynamic>;
-        data['activeUrl'] = baseUrl;
         data['isOnline'] = true;
         return data;
       }
@@ -105,25 +155,61 @@ class AiChatService {
         'status': 'error',
         'isOnline': false,
         'statusCode': response.statusCode,
-        'activeUrl': baseUrl,
       };
-    } catch (e) {
+    } catch (_) {
       return {
         'status': 'offline',
         'isOnline': false,
-        'error': e.toString(),
-        'activeUrl': baseUrl,
       };
     } finally {
       client?.close();
     }
   }
 
+  Future<_TokenResolution> _resolveAuthToken() async {
+    if (testIdTokenProvider != null) {
+      final token = await testIdTokenProvider!();
+      return _TokenResolution(token: token, authEnforced: true);
+    }
+    try {
+      if (Firebase.apps.isNotEmpty) {
+        final user = FirebaseAuth.instance.currentUser;
+        if (user == null) {
+          return const _TokenResolution(token: null, authEnforced: true);
+        }
+        final token = await user.getIdToken();
+        return _TokenResolution(token: token, authEnforced: true);
+      }
+    } catch (_) {
+      return const _TokenResolution(token: null, authEnforced: true);
+    }
+    return const _TokenResolution(token: null, authEnforced: false);
+  }
+
+  Uri _buildChatEndpointUri(String baseUrl) {
+    final trimmed = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (trimmed.endsWith('/spenteeAiChat') || trimmed.endsWith('/api/chat')) {
+      return Uri.parse(trimmed);
+    }
+    return Uri.parse('$trimmed/api/chat');
+  }
+
+  /// Strips financial summaries and numbers from history turns when the user has not
+  /// consented to personal data sharing with the AI backend.
+  static bool _containsFinancialNumbers(String text) {
+    final hasCurrency = text.contains('₹') || text.contains('\$');
+    final hasFinancialTerms = RegExp(
+      r'\b(spent|spending|income|budget|savings rate|deficit|net savings|outflow)\b',
+      caseSensitive: false,
+    ).hasMatch(text);
+    return hasCurrency && hasFinancialTerms;
+  }
+
   /// Generate a contextual response from Spentee AI.
   /// 1. Tries deterministic personal finance calculation first (100% accurate, local).
   /// 2. If unrelated question, blocks locally with friendly guidance (no backend call).
-  /// 3. If general financial question, connects to secure proxy backend (no raw data leaked).
-  /// 4. If backend is offline or unconfigured, explains setup cleanly.
+  /// 3. If general financial question, connects to secure proxy backend with Firebase auth.
+  /// 4. If backend is offline or unauthenticated, returns safe guidance without exposing secrets.
   Future<ChatMessage> generateResponse({
     required String query,
     required List<Transaction> transactions,
@@ -187,10 +273,47 @@ class AiChatService {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Phase 2: Secure Backend Proxy for General-Purpose AI
+    // Phase 2: Authenticated Secure Backend Proxy for General-Purpose AI
     // ─────────────────────────────────────────────────────────────────────────
+    final tokenResolution = await _resolveAuthToken();
+    if (tokenResolution.authEnforced &&
+        (tokenResolution.token == null || tokenResolution.token!.isEmpty)) {
+      return ChatMessage(
+        id: 'ai_${now.millisecondsSinceEpoch}',
+        isUser: false,
+        timestamp: now,
+        isError: true,
+        text:
+            '🔒 **Sign In Required for Cloud AI**\n\n'
+            'Please sign in with a verified Spentee account to use general conversational AI.\n\n'
+            '💡 *Your local financial calculations, budgets, and savings insights continue to work offline!*',
+        actionButtons: const [
+          'How much did I spend today?',
+          'Where did most of my money go?',
+          'How much budget do I have left?',
+        ],
+      );
+    }
+
     final backendUrl =
         await BackendConfig.getResolvedBackendUrl(backendUrlOverride);
+    if (!BackendConfig.isValidForCurrentBuild(backendUrl)) {
+      return ChatMessage(
+        id: 'ai_${now.millisecondsSinceEpoch}',
+        isUser: false,
+        timestamp: now,
+        isError: true,
+        text:
+            '⚠️ **AI Backend Service Unavailable**\n\n'
+            'Spentee AI cloud service requires a secure HTTPS backend connection.\n\n'
+            '💡 *Your local financial calculations, budgets, and savings goals continue to work offline.*',
+        actionButtons: const [
+          'How much did I spend today?',
+          'Where did most of my money go?',
+          'How much budget do I have left?',
+        ],
+      );
+    }
 
     // Build payload with strict privacy guarantees
     final isPersonalFinancialQuery = _isPersonalFinancialQuery(query);
@@ -203,12 +326,12 @@ class AiChatService {
       )..['include_in_prompt'] = true;
     } else {
       summaryPayload = {
-        'consent': userConsentedToDataAnalysis,
+        'consent': false,
         'include_in_prompt': false,
       };
     }
 
-    // Drop the trailing user message if it matches the current query to prevent turn duplication
+    // Drop trailing duplicate query
     final effectiveHistory = conversationHistory.isNotEmpty &&
             conversationHistory.last.isUser &&
             conversationHistory.last.text.trim().toLowerCase() ==
@@ -217,15 +340,21 @@ class AiChatService {
         : conversationHistory;
 
     final historyPayload = effectiveHistory
-        .where((m) => m.text.isNotEmpty)
+        .where((m) => m.text.isNotEmpty && !m.isError)
+        .where((m) =>
+            userConsentedToDataAnalysis || !_containsFinancialNumbers(m.text))
         .map((m) => {
               'role': m.isUser ? 'user' : 'model',
-              'text': m.text,
+              'text': m.text.length > 1500 ? m.text.substring(0, 1500) : m.text,
             })
         .toList();
 
+    final trimmedQuery = query.trim();
+    final boundedQuery =
+        trimmedQuery.length > 1500 ? trimmedQuery.substring(0, 1500) : trimmedQuery;
+
     final bodyData = jsonEncode({
-      'message': query.trim(),
+      'message': boundedQuery,
       'summary': summaryPayload,
       'history': historyPayload,
     });
@@ -233,9 +362,15 @@ class AiChatService {
     HttpClient? client;
     try {
       client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
-      final requestUri = Uri.parse('$backendUrl/api/chat');
+      final requestUri = _buildChatEndpointUri(backendUrl);
       final request = await client.postUrl(requestUri);
       request.headers.contentType = ContentType.json;
+      if (tokenResolution.token != null && tokenResolution.token!.isNotEmpty) {
+        request.headers.set(
+          HttpHeaders.authorizationHeader,
+          'Bearer ${tokenResolution.token}',
+        );
+      }
       request.write(bodyData);
       final response =
           await request.close().timeout(const Duration(seconds: 25));
@@ -259,19 +394,36 @@ class AiChatService {
         );
       }
 
-      // Backend running but unconfigured (503)
-      if (response.statusCode == 503 ||
-          jsonResponse['error'] == 'Backend Unconfigured') {
+      if (response.statusCode == 401 || response.statusCode == 403) {
         return ChatMessage(
           id: 'ai_${now.millisecondsSinceEpoch}',
           isUser: false,
           timestamp: now,
           isError: true,
           text:
-              '⚙️ **Spentee AI Backend Setup Required**\n\n'
-              'The secure AI backend server is active at `$backendUrl`, but `GEMINI_API_KEY` is not configured in `backend/.env`.\n\n'
-              'Please configure your Gemini API key in `backend/.env` to enable general AI conversations.\n\n'
-              '💡 *Your local financial calculations, budgets, and savings goals are fully operational offline!*',
+              '🔒 **Authentication Required**\n\n'
+              'Your session could not be verified for Spentee AI cloud requests. Please sign in again and retry.',
+          actionButtons: const [
+            'Retry Connection',
+            'How much did I spend today?',
+            'How much budget do I have left?',
+          ],
+        );
+      }
+
+      // Backend running but unconfigured (503)
+      if (response.statusCode == 503 ||
+          jsonResponse['error'] == 'Backend Unconfigured' ||
+          jsonResponse['error'] == 'Service Unavailable') {
+        return ChatMessage(
+          id: 'ai_${now.millisecondsSinceEpoch}',
+          isUser: false,
+          timestamp: now,
+          isError: true,
+          text:
+              '⚙️ **Spentee AI Service Unavailable**\n\n'
+              'The Spentee AI cloud service is currently unconfigured or temporarily unavailable. Please try again later.\n\n'
+              '💡 *Your local financial calculations, budgets, and savings goals continue to work offline!*',
           actionButtons: const [
             'Retry Connection',
             'How much did I spend today?',
@@ -289,7 +441,7 @@ class AiChatService {
           timestamp: now,
           text:
               '⏳ **AI Provider Rate Limit Reached**\n\n'
-              'Spentee AI backend has momentarily hit upstream rate limits. Please wait a few seconds and tap Retry.',
+              'You have sent several requests in a short period. Please wait a few moments and tap Retry.',
           isError: true,
           actionButtons: const [
             'Retry Connection',
@@ -308,7 +460,7 @@ class AiChatService {
           timestamp: now,
           text:
               '⏱️ **AI Response Timed Out**\n\n'
-              'The upstream AI service took too long to generate a response. Please tap Retry to try again.',
+              'The AI service took too long to generate a response. Please tap Retry to try again.',
           isError: true,
           actionButtons: const [
             'Retry Connection',
@@ -318,15 +470,13 @@ class AiChatService {
         );
       }
 
-      // Other backend error
-      final errMessage =
-          jsonResponse['message'] ?? 'Unexpected server response (${response.statusCode}).';
+      // Other backend error (sanitized)
       return ChatMessage(
         id: 'ai_${now.millisecondsSinceEpoch}',
         isUser: false,
         timestamp: now,
         text:
-            '⚠️ **AI Backend Service Error**\n\n$errMessage\n\nYou can retry your query or inspect your local financial totals.',
+            '⚠️ **AI Backend Service Error**\n\nCould not complete your AI request right now. You can retry your query or inspect your local financial totals.',
         isError: true,
         actionButtons: const [
           'Retry Connection',
@@ -334,8 +484,7 @@ class AiChatService {
           'Where did most of my money go?',
         ],
       );
-    } catch (networkError) {
-      debugPrint('AI backend URL $backendUrl unreachable: $networkError');
+    } catch (_) {
       return ChatMessage(
         id: 'ai_${now.millisecondsSinceEpoch}',
         isUser: false,
@@ -343,9 +492,8 @@ class AiChatService {
         isError: true,
         text:
             '🔌 **Spentee AI Backend Offline**\n\n'
-            'The secure AI backend is currently unreachable at `$backendUrl`.\n\n'
-            'General conversational questions require the local backend proxy service. If the server was recently started or restarted, tap **Retry Connection** below to reconnect.\n\n'
-            '💡 **Your financial data is completely safe:** all spending totals, budgets, and savings goals continue to calculate deterministically offline.',
+            'Unable to reach the Spentee AI service right now. Check your internet connection and tap **Retry Connection** below.\n\n'
+            '💡 **Your financial data stays available:** all spending totals, budgets, and savings goals continue to calculate deterministically offline.',
         actionButtons: const [
           'Retry Connection',
           'How much did I spend today?',
@@ -385,3 +533,12 @@ class AiChatService {
   }
 }
 
+class _TokenResolution {
+  final String? token;
+  final bool authEnforced;
+
+  const _TokenResolution({
+    required this.token,
+    required this.authEnforced,
+  });
+}

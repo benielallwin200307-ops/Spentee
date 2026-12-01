@@ -1,10 +1,12 @@
 import 'dart:math';
+import '../config/app_config.dart';
 import '../models/transaction.dart';
 import '../models/budget.dart';
 import '../models/savings_goal.dart';
 import '../models/lent_borrowed_record.dart';
 import 'financial_calculator.dart';
 import 'roast_engine.dart';
+import 'sensitive_spending_classifier.dart';
 
 /// Represents a deterministic financial calculation result over a specific dataset and period.
 class FinancialAuditSummary {
@@ -406,16 +408,47 @@ class FinancialIntelligenceEngine {
     }
 
     if (highestCategoryPercent >= 35.0 && highestCategory != 'None') {
-      recommendations.add(
-        '$highestCategory represents ${highestCategoryPercent.toStringAsFixed(0)}% of your spending (₹${_formatCurrency(highestCategoryAmount)}). Reviewing discretionary expenses here could create immediate breathing room.',
+      final topTrim = SensitiveSpendingClassifier.findTopTrimCandidate(
+        categoryExpenses,
+        transactions: transactions,
       );
+      if (!SensitiveSpendingClassifier.isSensitiveCategory(
+            highestCategory,
+            transactions: transactions,
+          ) &&
+          SensitiveSpendingClassifier.isDiscretionaryTrimCandidate(
+            highestCategory,
+            transactions: transactions,
+          )) {
+        recommendations.add(
+          '$highestCategory represents ${highestCategoryPercent.toStringAsFixed(0)}% of your spending (₹${_formatCurrency(highestCategoryAmount)}). Reviewing discretionary expenses here could create immediate breathing room.',
+        );
+      } else if (topTrim != null && topTrim.value > 0) {
+        recommendations.add(
+          '$highestCategory reflects committed or essential outflows (${highestCategoryPercent.toStringAsFixed(0)}%). Reviewing optional spending in ${topTrim.key} (₹${_formatCurrency(topTrim.value)}) could build extra savings room.',
+        );
+      } else {
+        recommendations.add(
+          '$highestCategory represents ${highestCategoryPercent.toStringAsFixed(0)}% of your recorded spending (₹${_formatCurrency(highestCategoryAmount)}). Essential and family obligations are excluded from cut suggestions.',
+        );
+      }
     }
 
     final exceeded = budgetDetails.where((b) => b.status == BudgetStatusType.exceeded).toList();
     if (exceeded.isNotEmpty) {
-      recommendations.add(
-        '${exceeded.first.category} has exceeded its budget limit by ₹${_formatCurrency(exceeded.first.spent - exceeded.first.limit)}. Consider dialing back spending in this category.',
-      );
+      final overBudget = exceeded.first;
+      if (SensitiveSpendingClassifier.isSensitiveCategory(
+        overBudget.category,
+        transactions: transactions,
+      )) {
+        recommendations.add(
+          '${overBudget.category} exceeded its planned limit by ₹${_formatCurrency(overBudget.spent - overBudget.limit)}. Consider adjusting your monthly allowance for essential needs rather than cutting vital care or support.',
+        );
+      } else {
+        recommendations.add(
+          '${overBudget.category} has exceeded its budget limit by ₹${_formatCurrency(overBudget.spent - overBudget.limit)}. Consider dialing back discretionary spending in this category.',
+        );
+      }
     }
 
     if (savingsRate >= 20.0) {
@@ -968,14 +1001,19 @@ class FinancialIntelligenceEngine {
     buffer.writeln('🧠 **Spending Behaviour & Habits ($month $year):**\n');
     buffer.writeln('• **Daily Spending Pace:** **₹${_formatCurrency(dailyPace)}/day** (over $daysElapsed days elapsed)');
 
-    // Essential vs Discretionary
+    // Essential vs Discretionary (honors sensitive & custom essential categories safely)
     final essentialKeywords = ['grocery', 'groceries', 'bill', 'bills', 'utilit', 'health', 'medicine', 'medical', 'transport', 'commute', 'rent', 'fuel'];
     double essentialTotal = 0.0;
     double discretionaryTotal = 0.0;
 
     for (final entry in insights.categoryExpenses.entries) {
       final lower = entry.key.toLowerCase();
-      if (essentialKeywords.any((k) => lower.contains(k))) {
+      final isEssential = SensitiveSpendingClassifier.isSensitiveCategory(
+            entry.key,
+            transactions: transactions,
+          ) ||
+          essentialKeywords.any((k) => lower.contains(k));
+      if (isEssential) {
         essentialTotal += entry.value;
       } else {
         discretionaryTotal += entry.value;
@@ -2330,12 +2368,10 @@ class FinancialIntelligenceEngine {
 
     final discretionary = <String, double>{};
     audit.categoryExpenses.forEach((cat, amt) {
-      final lower = cat.toLowerCase();
-      if (lower.contains('food') ||
-          lower.contains('dining') ||
-          lower.contains('shop') ||
-          lower.contains('entert') ||
-          lower.contains('other')) {
+      if (SensitiveSpendingClassifier.isDiscretionaryTrimCandidate(
+        cat,
+        transactions: transactions,
+      )) {
         discretionary[cat] = amt;
       }
     });
@@ -2395,7 +2431,8 @@ class FinancialIntelligenceEngine {
 
     buffer.writeln(
         '\n⚠️ *Important: These are proposed budget reduction targets, not realized savings. '
-        'Savings only materialize when you follow the plan and record less spending.*');
+        'Savings only materialize when you follow the plan and record less spending. '
+        '${AppConfig.financialDisclaimer}*');
 
     SavingsGoal? existingGoal;
     for (final g in savingsGoals) {

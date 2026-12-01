@@ -4,7 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../services/auth_service.dart';
 import '../state/app_state.dart';
+import '../widgets/legal_dialogs.dart';
 import '../widgets/spentee_loading.dart';
+import 'email_verification_screen.dart';
 import 'main_shell.dart';
 
 /// Screen 7 — Login Screen (Recreated from reference design)
@@ -74,8 +76,11 @@ class _LoginScreenState extends State<LoginScreen> {
       );
 
       if (!mounted) return;
+      final Widget destination = AuthService.shouldEnforceVerificationForUser(user)
+          ? const EmailVerificationScreen()
+          : const MainShell();
       Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const MainShell()),
+        MaterialPageRoute(builder: (_) => destination),
         (route) => false,
       );
     } catch (e) {
@@ -107,8 +112,11 @@ class _LoginScreenState extends State<LoginScreen> {
         uid: user.uid,
       );
       if (!mounted) return;
+      final Widget destination = AuthService.shouldEnforceVerificationForUser(user)
+          ? const EmailVerificationScreen()
+          : const MainShell();
       Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const MainShell()),
+        MaterialPageRoute(builder: (_) => destination),
         (route) => false,
       );
     } on FirebaseAuthException catch (e) {
@@ -794,6 +802,39 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                           ],
                         ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: 6,
+                          children: [
+                            GestureDetector(
+                              onTap: () => LegalDialogs.showTermsDialog(context),
+                              child: const Text(
+                                'Terms of Service',
+                                style: TextStyle(
+                                  color: Color(0xFF7E9DA9),
+                                  fontSize: 12,
+                                  decoration: TextDecoration.underline,
+                                ),
+                              ),
+                            ),
+                            const Text(
+                              '•',
+                              style: TextStyle(color: Color(0xFF5C7885), fontSize: 12),
+                            ),
+                            GestureDetector(
+                              onTap: () => LegalDialogs.showPrivacyDialog(context),
+                              child: const Text(
+                                'Privacy Policy',
+                                style: TextStyle(
+                                  color: Color(0xFF7E9DA9),
+                                  fontSize: 12,
+                                  decoration: TextDecoration.underline,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ],
                     ),
                   ),
@@ -823,11 +864,23 @@ class _SignUpScreenState extends State<SignUpScreen> {
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
   bool _isPasswordVisible = false;
+  bool _acceptedTerms = false;
   bool _isLoading = false;
   bool _isGoogleLoading = false;
 
   @override
+  void initState() {
+    super.initState();
+    _passCtrl.addListener(_onPasswordChanged);
+  }
+
+  void _onPasswordChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
+    _passCtrl.removeListener(_onPasswordChanged);
     _nameCtrl.dispose();
     _emailCtrl.dispose();
     _passCtrl.dispose();
@@ -856,13 +909,16 @@ class _SignUpScreenState extends State<SignUpScreen> {
       return;
     }
 
-    if (pass.isEmpty) {
-      _showError('Please enter a password.');
+    final passwordError = AuthService.validateSignUpPassword(pass);
+    if (passwordError != null) {
+      _showError(passwordError);
       return;
     }
 
-    if (pass.length < 6) {
-      _showError('Password must be at least 6 characters.');
+    if (!_acceptedTerms) {
+      _showError(
+        'Please agree to the Terms of Service and Privacy Policy to continue.',
+      );
       return;
     }
 
@@ -884,8 +940,11 @@ class _SignUpScreenState extends State<SignUpScreen> {
       );
 
       if (!mounted) return;
+      final Widget destination = AuthService.shouldEnforceVerificationForUser(user)
+          ? const EmailVerificationScreen()
+          : const MainShell();
       Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const MainShell()),
+        MaterialPageRoute(builder: (_) => destination),
         (route) => false,
       );
     } catch (e) {
@@ -898,6 +957,12 @@ class _SignUpScreenState extends State<SignUpScreen> {
 
   Future<void> _onGoogleSignIn() async {
     if (_isLoading || _isGoogleLoading) return;
+    if (!_acceptedTerms) {
+      _showError(
+        'Please agree to the Terms of Service and Privacy Policy to continue.',
+      );
+      return;
+    }
     setState(() => _isGoogleLoading = true);
     final appState = AppStateScope.of(context);
 
@@ -919,8 +984,11 @@ class _SignUpScreenState extends State<SignUpScreen> {
         uid: user.uid,
       );
       if (!mounted) return;
+      final Widget destination = AuthService.shouldEnforceVerificationForUser(user)
+          ? const EmailVerificationScreen()
+          : const MainShell();
       Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const MainShell()),
+        MaterialPageRoute(builder: (_) => destination),
         (route) => false,
       );
     } catch (e) {
@@ -1099,7 +1167,11 @@ class _SignUpScreenState extends State<SignUpScreen> {
                             ),
                           ),
                         ),
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 8),
+                        _buildPasswordRequirementsHint(),
+                        const SizedBox(height: 10),
+                        _buildTermsConsentCheckbox(),
+                        const SizedBox(height: 14),
 
                         // Sign Up Pill Button (Mint gradient with green glow)
                         Container(
@@ -1356,6 +1428,112 @@ class _SignUpScreenState extends State<SignUpScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildPasswordRequirementsHint() {
+    final pass = _passCtrl.text;
+    final hasLength = pass.length >= 8;
+    final hasMixed =
+        RegExp(r'[A-Za-z]').hasMatch(pass) && RegExp(r'[0-9]').hasMatch(pass);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2),
+      child: Row(
+        children: [
+          _buildRequirementChip('8+ chars', hasLength),
+          const SizedBox(width: 8),
+          _buildRequirementChip('Letters & numbers', hasMixed),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRequirementChip(String label, bool satisfied) {
+    final color = satisfied
+        ? const Color(0xFF65FFA7)
+        : const Color(0xFF7E9DA9);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          satisfied
+              ? Icons.check_circle_rounded
+              : Icons.radio_button_unchecked_rounded,
+          color: color,
+          size: 14,
+        ),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: TextStyle(
+            color: color,
+            fontSize: 11.5,
+            fontWeight: satisfied ? FontWeight.w600 : FontWeight.w500,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTermsConsentCheckbox() {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        SizedBox(
+          width: 24,
+          height: 24,
+          child: Checkbox(
+            value: _acceptedTerms,
+            activeColor: const Color(0xFF65FFA7),
+            checkColor: const Color(0xFF00241D),
+            side: const BorderSide(color: Color(0xFF5C7885), width: 1.4),
+            onChanged: (val) => setState(() => _acceptedTerms = val ?? false),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              GestureDetector(
+                onTap: () => setState(() => _acceptedTerms = !_acceptedTerms),
+                child: const Text(
+                  'I agree to the ',
+                  style: TextStyle(color: Color(0xFFB8CBD8), fontSize: 12.5),
+                ),
+              ),
+              GestureDetector(
+                onTap: () => LegalDialogs.showTermsDialog(context),
+                child: const Text(
+                  'Terms of Service',
+                  style: TextStyle(
+                    color: Color(0xFF65FFA7),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    decoration: TextDecoration.underline,
+                  ),
+                ),
+              ),
+              const Text(
+                ' & ',
+                style: TextStyle(color: Color(0xFFB8CBD8), fontSize: 12.5),
+              ),
+              GestureDetector(
+                onTap: () => LegalDialogs.showPrivacyDialog(context),
+                child: const Text(
+                  'Privacy Policy',
+                  style: TextStyle(
+                    color: Color(0xFF65FFA7),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    decoration: TextDecoration.underline,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 

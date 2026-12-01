@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import '../config/app_config.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../state/app_state.dart';
 import '../models/roast.dart';
 import '../services/financial_calculator.dart';
+import '../services/sensitive_spending_classifier.dart';
 
 /// Screen 11 — Today's Roast & Insights Screen
 class RoastScreen extends StatefulWidget {
@@ -42,7 +44,24 @@ class _RoastScreenState extends State<RoastScreen> {
     String weekendVal = '₹0 / day';
     String weekdayLabel = 'Mon - Thu Average';
     String weekdayVal = '₹0 / day';
-    String suggestionText;
+
+    final topDiscretionary = SensitiveSpendingClassifier.findTopTrimCandidate(
+      monthCalc.categoryExpenses,
+      transactions: expenseTxs,
+      customCategories: appState.customCategories,
+    );
+    final String suggestionText;
+    if (topDiscretionary != null && topDiscretionary.value > 0) {
+      final potentialSavings = (topDiscretionary.value * 0.15).round();
+      suggestionText =
+          'Trimming 15% off your ${topDiscretionary.key} spend can save ₹$potentialSavings this month.';
+    } else if (monthCalc.totalExpense > 0) {
+      suggestionText =
+          'Essential, family, healthcare, rent, and loan categories are kept separate from cut suggestions. Track optional wants to spot flexible savings.';
+    } else {
+      suggestionText =
+          'Log your daily expenses to unlock tailored insights and savings opportunities.';
+    }
 
     if (!hasData) {
       insightText =
@@ -51,14 +70,6 @@ class _RoastScreenState extends State<RoastScreen> {
       weekendVal = '${expenseTxs.length}';
       weekdayLabel = 'Data Needed';
       weekdayVal = '3 minimum';
-      if (monthCalc.topCategory != 'None' && monthCalc.topCategoryAmount > 0) {
-        final potentialSavings = (monthCalc.topCategoryAmount * 0.15).round();
-        suggestionText =
-            'Trimming 15% off your ${monthCalc.topCategory} spend can save ₹$potentialSavings this month.';
-      } else {
-        suggestionText =
-            'Log your daily expenses to unlock tailored insights and savings opportunities.';
-      }
     } else {
       double weekendSpend = 0.0;
       double weekdaySpend = 0.0;
@@ -97,15 +108,6 @@ class _RoastScreenState extends State<RoastScreen> {
       } else {
         insightText =
             'Your daily spending is balanced between weekdays and weekends.';
-      }
-
-      if (monthCalc.topCategory != 'None' && monthCalc.topCategoryAmount > 0) {
-        final potentialSavings = (monthCalc.topCategoryAmount * 0.15).round();
-        suggestionText =
-            'Trimming 15% off your ${monthCalc.topCategory} spend can save ₹$potentialSavings this month.';
-      } else {
-        suggestionText =
-            'Keep tracking daily expenses to build an emergency fund!';
       }
     }
 
@@ -421,7 +423,41 @@ class _RoastScreenState extends State<RoastScreen> {
                   ),
                 ),
 
-                const SizedBox(height: 30),
+                const SizedBox(height: 16),
+
+                // Educational non-advisory disclaimer
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.bgCard.withValues(alpha: 0.7),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppTheme.borderSubtle),
+                  ),
+                  child: const Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.info_outline_rounded,
+                        color: AppTheme.textGrey,
+                        size: 16,
+                      ),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          AppConfig.financialDisclaimer,
+                          style: TextStyle(
+                            color: AppTheme.textGrey,
+                            fontSize: 11,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 28),
               ],
             ),
           ),

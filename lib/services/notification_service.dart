@@ -10,6 +10,7 @@ import '../models/savings_goal.dart';
 import '../models/transaction.dart';
 import 'roast_engine.dart';
 import 'roast_library.dart';
+import 'sensitive_spending_classifier.dart';
 
 /// Notification IDs — keep them stable so cancel works correctly.
 class NotifId {
@@ -643,14 +644,26 @@ class NotificationService {
       return;
     }
     final id = NotifId.budgetBase + categoryName.hashCode.abs() % 100;
+    final isSensitive =
+        SensitiveSpendingClassifier.isSensitiveCategory(categoryName);
+    final alertTitle = isSensitive
+        ? (percent >= 100
+            ? '📌 Essential Budget Reached: $categoryName'
+            : '📌 Budget Update: $categoryName')
+        : (percent >= 100
+            ? '🚨 Budget Exceeded: $categoryName'
+            : '⚠️ Budget Warning: $categoryName');
+    final alertBody = isSensitive
+        ? (percent >= 100
+            ? '$categoryName reached $percent% of your planned limit.'
+            : 'You have used $percent% of your planned $categoryName budget.')
+        : (percent >= 100
+            ? 'You have exceeded your $categoryName budget!'
+            : 'You have used $percent% of your $categoryName budget.');
     await _plugin.show(
       id,
-      percent >= 100
-          ? '🚨 Budget Exceeded: $categoryName'
-          : '⚠️ Budget Warning: $categoryName',
-      percent >= 100
-          ? 'You have exceeded your $categoryName budget!'
-          : 'You have used $percent% of your $categoryName budget.',
+      alertTitle,
+      alertBody,
       const NotificationDetails(
         android: AndroidNotificationDetails(
           _Channel.budget,

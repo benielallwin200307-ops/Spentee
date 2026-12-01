@@ -2,24 +2,55 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 /// Central configuration for Spentee AI Backend URL resolution.
-/// Ensures consistent routing across Android Emulator, Physical Devices,
-/// Desktop, and Web environments without scattered hardcoded strings.
+/// Separates local development proxy defaults from production HTTPS Cloud Functions.
 class BackendConfig {
   BackendConfig._();
 
-  /// Default emulator host alias mapped by QEMU virtual router to Windows host (127.0.0.1)
+  static const String firebaseProjectId = 'spentee-41ec7';
+
+  /// Expected production Firebase Cloud Functions endpoint once deployed.
+  /// Configure builds via `--dart-define=SPENTEE_AI_BACKEND_URL=https://...`
+  static const String productionCloudFunctionUrlPlaceholder =
+      'https://asia-south1-spentee-41ec7.cloudfunctions.net/spenteeAiChat';
+
+  /// Default emulator host alias mapped by QEMU virtual router to host (127.0.0.1)
   static const String emulatorHostUrl = 'http://10.0.2.2:3000';
 
-  /// Default host URL for Desktop, Web, or Physical device via ADB reverse (tcp:3000 -> tcp:3000)
+  /// Default host URL for Desktop, Web, or Physical device via ADB reverse
   static const String localHostUrl = 'http://localhost:3000';
 
   /// Compile-time environment variable override (e.g. --dart-define=SPENTEE_AI_BACKEND_URL=...)
   static const String envUrl = String.fromEnvironment('SPENTEE_AI_BACKEND_URL');
 
-  /// Runtime URL override (for settings, debugging, or unit testing)
+  /// Runtime URL override (for debugging or unit testing)
   static String? customUrl;
 
   static bool? _cachedIsAndroidEmulator;
+
+  /// Returns true when [url] uses HTTPS transport.
+  static bool isHttpsUrl(String url) {
+    final parsed = Uri.tryParse(url.trim());
+    return parsed != null && parsed.scheme.toLowerCase() == 'https';
+  }
+
+  /// Returns true if [url] points to a local development host (never allowed in release).
+  static bool isLocalDevUrl(String url) {
+    final parsed = Uri.tryParse(url.trim());
+    if (parsed == null) return false;
+    final host = parsed.host.toLowerCase();
+    return host == 'localhost' || host == '127.0.0.1' || host == '10.0.2.2';
+  }
+
+  /// Validates whether a backend URL is safe for release network calls.
+  static bool isValidForCurrentBuild(String url) {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) return false;
+    if (kReleaseMode) {
+      return isHttpsUrl(trimmed) && !isLocalDevUrl(trimmed);
+    }
+    final parsed = Uri.tryParse(trimmed);
+    return parsed != null && (parsed.scheme == 'http' || parsed.scheme == 'https');
+  }
 
   /// Detects whether the current Android runtime is an emulator.
   static Future<bool> isAndroidEmulator() async {
@@ -52,13 +83,11 @@ class BackendConfig {
       }
     } catch (_) {}
 
-    // Default to true on Android debug builds because standard Android workflow uses 10.0.2.2
     _cachedIsAndroidEmulator = true;
     return true;
   }
 
-  /// Synchronous default URL based on compile-time environment and platform.
-  /// For Android, defaults to http://10.0.2.2:3000 (never 127.0.0.1).
+  /// Synchronous default URL based on compile-time environment, build mode, and platform.
   static String getDefaultBackendUrl([String? override]) {
     if (override != null && override.trim().isNotEmpty) {
       return override.trim();
@@ -69,6 +98,9 @@ class BackendConfig {
     if (envUrl.isNotEmpty) {
       return envUrl.trim();
     }
+    if (kReleaseMode) {
+      return productionCloudFunctionUrlPlaceholder;
+    }
     if (!kIsWeb && Platform.isAndroid) {
       return emulatorHostUrl;
     }
@@ -76,9 +108,6 @@ class BackendConfig {
   }
 
   /// Asynchronously resolves the definitive backend URL with environment & hardware inspection.
-  /// - Android Emulator: strictly http://10.0.2.2:3000
-  /// - Physical Android device: http://localhost:3000 (via ADB reverse) or custom host LAN IP
-  /// - Web / Desktop / Tests: http://localhost:3000
   static Future<String> getResolvedBackendUrl([String? override]) async {
     if (override != null && override.trim().isNotEmpty) {
       return override.trim();
@@ -89,6 +118,9 @@ class BackendConfig {
     if (envUrl.isNotEmpty) {
       return envUrl.trim();
     }
+    if (kReleaseMode) {
+      return productionCloudFunctionUrlPlaceholder;
+    }
     if (kIsWeb) {
       return localHostUrl;
     }
@@ -97,7 +129,6 @@ class BackendConfig {
       if (isEmu) {
         return emulatorHostUrl;
       }
-      // Physical Android phone: works with ADB reverse port forwarding (adb reverse tcp:3000 tcp:3000)
       return localHostUrl;
     }
     return localHostUrl;

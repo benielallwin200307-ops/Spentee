@@ -3,16 +3,15 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../config/app_config.dart';
 import '../theme/app_theme.dart';
+import '../widgets/legal_dialogs.dart';
 import 'help_support_screen.dart';
 
 /// Screen displaying Spentee version, features, technical architecture, and legal policies.
 class AboutScreen extends StatelessWidget {
   const AboutScreen({super.key});
 
-  static const String _privacyPolicyUrl = 'https://spentee.com/privacy-policy';
-
   Future<void> _openExternalPrivacyPolicy(BuildContext context) async {
-    final uri = Uri.parse(_privacyPolicyUrl);
+    final uri = Uri.parse(AppConfig.privacyPolicyUrl);
     try {
       final launched = await launchUrl(
         uri,
@@ -23,12 +22,12 @@ class AboutScreen extends StatelessWidget {
       }
     } catch (e) {
       debugPrint('Error launching external privacy policy: $e');
-      await Clipboard.setData(const ClipboardData(text: _privacyPolicyUrl));
+      await Clipboard.setData(const ClipboardData(text: AppConfig.privacyPolicyUrl));
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
-              'Copied Privacy Policy URL: https://spentee.com/privacy-policy',
+              'Copied Privacy Policy URL: ${AppConfig.privacyPolicyUrl}',
             ),
             backgroundColor: Color(0xFF0C2B36),
             behavior: SnackBarBehavior.floating,
@@ -39,73 +38,13 @@ class AboutScreen extends StatelessWidget {
   }
 
   void _showTermsDialog(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF091C24),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text(
-          'Terms of Service',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
-        ),
-        content: const SingleChildScrollView(
-          child: Text(
-            'Welcome to Spentee!\n\n1. Purpose: Spentee provides personal expense tracking, budgeting, and financial intelligence for informational and planning purposes.\n\n2. Local & Cloud Data: Your financial data is stored locally on your device and synchronized securely with your authenticated account via Firebase. You remain in full control of your records.\n\n3. AI Recommendations: Insights and budgeting suggestions provided by Spentee AI are for educational and self-management purposes and do not constitute certified financial or investment advisory.\n\n4. Updates: We continually update Spentee to bring advanced analytics, investment tracking, and smarter financial tools.',
-            style: TextStyle(color: Color(0xFF8DAAB6), fontSize: 13, height: 1.5),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text(
-              'Understood',
-              style: TextStyle(color: AppTheme.primaryMint, fontWeight: FontWeight.w700),
-            ),
-          ),
-        ],
-      ),
-    );
+    LegalDialogs.showTermsDialog(context);
   }
 
   void _showPrivacyDialog(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF091C24),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text(
-          'Privacy & Security Policy',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
-        ),
-        content: const SingleChildScrollView(
-          child: Text(
-            'Spentee is designed Privacy-First.\n\n• Zero Bank Linking Required: Spentee operates without scraping your private SMS messages or requesting bank credentials.\n\n• Local-First & Cloud Sync: All transactions, budgets, categories, and settings are stored locally on your device and securely synced with Firebase when online.\n\n• No Data Selling: We do not sell, rent, or monetize your personal financial records to third-party advertisers.\n\n• User Control: You have complete freedom to export, edit, or reset your records at any time.',
-            style: TextStyle(color: Color(0xFF8DAAB6), fontSize: 13, height: 1.5),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              _openExternalPrivacyPolicy(context);
-            },
-            child: const Text(
-              'Open in Browser',
-              style: TextStyle(
-                color: Color(0xFF00E5FF),
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text(
-              'Close',
-              style: TextStyle(color: AppTheme.primaryMint, fontWeight: FontWeight.w700),
-            ),
-          ),
-        ],
-      ),
+    LegalDialogs.showPrivacyDialog(
+      context,
+      onOpenExternal: () => _openExternalPrivacyPolicy(context),
     );
   }
 
@@ -489,22 +428,24 @@ class AboutScreen extends StatelessWidget {
               InkWell(
                 onTap: () => _openExternalPrivacyPolicy(context),
                 borderRadius: BorderRadius.circular(12),
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(
+                      const Icon(
                         Icons.open_in_browser_rounded,
                         color: Color(0xFF7E9DA9),
                         size: 15,
                       ),
-                      SizedBox(width: 6),
+                      const SizedBox(width: 6),
                       Flexible(
                         child: Text(
-                          'Online Privacy Policy: spentee.com/privacy-policy',
-                          style: TextStyle(
+                          AppConfig.isPrivacyPolicyUrlPlaceholder
+                              ? 'Privacy Policy URL (Placeholder): ${AppConfig.privacyPolicyUrl}'
+                              : 'Online Privacy Policy: ${AppConfig.privacyPolicyUrl}',
+                          style: const TextStyle(
                             color: Color(0xFF7E9DA9),
                             fontSize: 12.5,
                             decoration: TextDecoration.underline,
@@ -514,6 +455,15 @@ class AboutScreen extends StatelessWidget {
                       ),
                     ],
                   ),
+                ),
+              ),
+
+              const SizedBox(height: 6),
+              const Text(
+                'Support: ${AppConfig.supportEmail}',
+                style: TextStyle(
+                  color: Color(0xFF6B8A96),
+                  fontSize: 12,
                 ),
               ),
 

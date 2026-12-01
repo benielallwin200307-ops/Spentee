@@ -330,6 +330,21 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
                         const SizedBox(height: 24),
 
+                        // Privacy & sync disclosure note
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 28),
+                          child: Text(
+                            'Your financial records stay on this device and sync via Firebase when you sign in. Never linked to bank SMS or logins.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Color(0xFF7E9DA9),
+                              fontSize: 11.5,
+                              height: 1.35,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+
                         // Next / Continue button with subtle green glow
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 24),

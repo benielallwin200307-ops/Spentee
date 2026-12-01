@@ -39,7 +39,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(
-        find.text('Copied support@spentee.app to clipboard!'),
+        find.text('Copied support@spentee.com to clipboard!'),
         findsOneWidget,
       );
     });
@@ -126,7 +126,7 @@ void main() {
 
       // FAQ 1 (Data secure and private) answer is not yet visible
       expect(
-        find.textContaining('Your financial information is associated with your account.'),
+        find.textContaining('Your financial information is stored locally'),
         findsNothing,
       );
 
@@ -136,7 +136,7 @@ void main() {
 
       // FAQ 1 is now expanded, and FAQ 0 is collapsed
       expect(
-        find.textContaining('Your financial information is associated with your account.'),
+        find.textContaining('Your financial information is stored locally'),
         findsOneWidget,
       );
       expect(
@@ -149,7 +149,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.textContaining('Your financial information is associated with your account.'),
+        find.textContaining('Your financial information is stored locally'),
         findsNothing,
       );
     });
