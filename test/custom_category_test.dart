@@ -180,7 +180,7 @@ void main() {
       expect(updatedTx.title, 'Streaming Services');
     });
 
-    test('5. Deleting custom category reassigns past transactions to Others', () async {
+    test('5. Deleting custom category preserves past transaction history without converting to Others', () async {
       final appState = AppState();
 
       final tempCat = CategoryItem(
@@ -208,8 +208,11 @@ void main() {
       await appState.deleteCategory('cat_temp');
 
       expect(appState.customCategories.any((c) => c.id == 'cat_temp'), isFalse);
-      final updatedTx = appState.transactions.firstWhere((t) => t.id == 'tx_hobby_1');
-      expect(updatedTx.category, 'Others');
+      final preservedTx = appState.transactions.firstWhere((t) => t.id == 'tx_hobby_1');
+      expect(preservedTx.category, 'Temporary Hobby');
+      expect(preservedTx.title, 'Temporary Hobby');
+      expect(preservedTx.icon.codePoint, Icons.palette_rounded.codePoint);
+      expect(preservedTx.categoryColor.toARGB32(), Colors.orange.toARGB32());
     });
 
     testWidgets('6. AddTransactionScreen displays custom expense category in picker and saves transaction', (tester) async {

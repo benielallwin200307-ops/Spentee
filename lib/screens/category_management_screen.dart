@@ -47,6 +47,7 @@ class _CategoryManagementScreenState extends State<CategoryManagementScreen>
     final nameController = TextEditingController();
     bool isExpense = _tabController.index == 0;
     Color selectedColor = _palette.first;
+    IconData selectedIcon = CategoryItem.curatedIcons.first;
 
     showModalBottomSheet(
       context: context,
@@ -206,6 +207,47 @@ class _CategoryManagementScreenState extends State<CategoryManagementScreen>
                       );
                     }).toList(),
                   ),
+                  const SizedBox(height: 16),
+
+                  // Icon Picker
+                  const Text(
+                    'Category Icon',
+                    style: TextStyle(color: AppTheme.textGrey, fontSize: 12),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: CategoryItem.curatedIcons.map((icon) {
+                      final isSelected =
+                          selectedIcon.codePoint == icon.codePoint;
+                      return GestureDetector(
+                        onTap: () =>
+                            setModalState(() => selectedIcon = icon),
+                        child: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? selectedColor.withValues(alpha: 0.22)
+                                : const Color(0xFF081418),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: isSelected
+                                  ? selectedColor
+                                  : const Color(0xFF16323B),
+                              width: isSelected ? 2 : 1,
+                            ),
+                          ),
+                          child: Icon(
+                            icon,
+                            color: isSelected ? selectedColor : AppTheme.textGrey,
+                            size: 18,
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
                   const SizedBox(height: 24),
 
                   // Save & Cancel
@@ -266,7 +308,7 @@ class _CategoryManagementScreenState extends State<CategoryManagementScreen>
                               name: name,
                               isExpense: isExpense,
                               isCustom: true,
-                              icon: Icons.label_rounded,
+                              icon: selectedIcon,
                               color: selectedColor,
                               userId: appState.userUid.isNotEmpty ? appState.userUid : null,
                             );
@@ -311,9 +353,11 @@ class _CategoryManagementScreenState extends State<CategoryManagementScreen>
     );
   }
 
-  void _showRenameModal(CategoryItem cat) {
+  void _showEditCategoryModal(CategoryItem cat) {
     final appState = AppStateScope.of(context);
     final controller = TextEditingController(text: cat.name);
+    Color selectedColor = cat.color;
+    IconData selectedIcon = cat.icon;
 
     showModalBottomSheet(
       context: context,
@@ -323,99 +367,225 @@ class _CategoryManagementScreenState extends State<CategoryManagementScreen>
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (ctx) {
-        return Padding(
-          padding: EdgeInsets.only(
-            left: 20,
-            right: 20,
-            top: 16,
-            bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Rename Category',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                ),
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 16,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
               ),
-              const SizedBox(height: 6),
-              const Text(
-                'Historical transactions under this category will automatically update.',
-                style: TextStyle(color: AppTheme.textGrey, fontSize: 13),
-              ),
-              const SizedBox(height: 16),
-              Container(
-                decoration: BoxDecoration(
-                  color: const Color(0xFF081418),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                      color: const Color(0xFF16323B), width: 1.2),
-                ),
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: TextField(
-                  controller: controller,
-                  style: const TextStyle(color: Colors.white, fontSize: 15),
-                  decoration: const InputDecoration(border: InputBorder.none),
-                ),
-              ),
-              const SizedBox(height: 20),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      style: OutlinedButton.styleFrom(
-                        side: const BorderSide(color: Color(0xFF1B3B44)),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14)),
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                      ),
-                      child: const Text('Cancel',
-                          style: TextStyle(color: Color(0xFF7E97A0))),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    flex: 2,
-                    child: ElevatedButton(
-                      onPressed: () async {
-                        final newName = controller.text.trim();
-                        if (newName.length < 2) return;
-                        final messenger = ScaffoldMessenger.of(context);
-                        Navigator.pop(ctx);
-                        await appState.renameCategory(cat.id, newName);
-                        if (mounted) {
-                          messenger.showSnackBar(
-                            SnackBar(
-                              content: Text('Renamed category to "$newName"'),
-                              backgroundColor: const Color(0xFF0D2526),
-                            ),
-                          );
-                        }
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.primaryMint,
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14)),
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                      ),
-                      child: const Text(
-                        'Save Name',
-                        style: TextStyle(
-                          color: Color(0xFF04190F),
-                          fontWeight: FontWeight.w800,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1E3842),
+                          borderRadius: BorderRadius.circular(2),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Edit Category',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Historical transactions and monthly budgets under this category will automatically stay synced.',
+                      style: TextStyle(color: AppTheme.textGrey, fontSize: 13),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Category Name',
+                      style: TextStyle(color: AppTheme.textGrey, fontSize: 12),
+                    ),
+                    const SizedBox(height: 6),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF081418),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                            color: const Color(0xFF16323B), width: 1.2),
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      child: TextField(
+                        controller: controller,
+                        style: const TextStyle(color: Colors.white, fontSize: 15),
+                        decoration: const InputDecoration(border: InputBorder.none),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Accent Color',
+                      style: TextStyle(color: AppTheme.textGrey, fontSize: 12),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: _palette.map((color) {
+                        final isSelected = selectedColor.toARGB32() == color.toARGB32();
+                        return GestureDetector(
+                          onTap: () =>
+                              setModalState(() => selectedColor = color),
+                          child: Container(
+                            width: 32,
+                            height: 32,
+                            decoration: BoxDecoration(
+                              color: color,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: isSelected
+                                    ? Colors.white
+                                    : Colors.transparent,
+                                width: 2.5,
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Category Icon',
+                      style: TextStyle(color: AppTheme.textGrey, fontSize: 12),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: CategoryItem.curatedIcons.map((icon) {
+                        final isSelected =
+                            selectedIcon.codePoint == icon.codePoint;
+                        return GestureDetector(
+                          onTap: () =>
+                              setModalState(() => selectedIcon = icon),
+                          child: Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? selectedColor.withValues(alpha: 0.22)
+                                  : const Color(0xFF081418),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: isSelected
+                                    ? selectedColor
+                                    : const Color(0xFF16323B),
+                                width: isSelected ? 2 : 1,
+                              ),
+                            ),
+                            child: Icon(
+                              icon,
+                              color: isSelected
+                                  ? selectedColor
+                                  : AppTheme.textGrey,
+                              size: 18,
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 20),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            style: OutlinedButton.styleFrom(
+                              side: const BorderSide(color: Color(0xFF1B3B44)),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14)),
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                            ),
+                            child: const Text('Cancel',
+                                style: TextStyle(color: Color(0xFF7E97A0))),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          flex: 2,
+                          child: ElevatedButton(
+                            onPressed: () async {
+                              final newName = controller.text.trim();
+                              if (newName.length < 2) {
+                                ScaffoldMessenger.of(this.context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                        'Category name must be at least 2 characters.'),
+                                    backgroundColor: AppTheme.accentPink,
+                                  ),
+                                );
+                                return;
+                              }
+                              final isDuplicate = appState.customCategories.any(
+                                (c) =>
+                                    c.id != cat.id &&
+                                    c.isExpense == cat.isExpense &&
+                                    c.name.toLowerCase().trim() ==
+                                        newName.toLowerCase().trim(),
+                              );
+                              if (isDuplicate) {
+                                ScaffoldMessenger.of(this.context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                        'A category with this name already exists.'),
+                                    backgroundColor: AppTheme.accentPink,
+                                  ),
+                                );
+                                return;
+                              }
+
+                              final messenger = ScaffoldMessenger.of(this.context);
+                              Navigator.pop(ctx);
+                              final updated = await appState.updateCategory(
+                                id: cat.id,
+                                name: newName,
+                                icon: selectedIcon,
+                                color: selectedColor,
+                              );
+                              if (mounted && updated) {
+                                messenger.showSnackBar(
+                                  SnackBar(
+                                    content: Text('Updated category "$newName"'),
+                                    backgroundColor: const Color(0xFF0D2526),
+                                  ),
+                                );
+                              }
+                            },
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppTheme.primaryMint,
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14)),
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                            ),
+                            child: const Text(
+                              'Save Changes',
+                              style: TextStyle(
+                                color: Color(0xFF04190F),
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
-            ],
-          ),
+            );
+          },
         );
       },
     );
@@ -433,7 +603,7 @@ class _CategoryManagementScreenState extends State<CategoryManagementScreen>
           style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
         ),
         content: Text(
-          'Are you sure you want to delete "${cat.name}"? Past transactions will safely be preserved under the "Others" category.',
+          'Are you sure you want to delete "${cat.name}"? Past transactions and historical budgets will keep their recorded category history, and "${cat.name}" will no longer appear for new entries.',
           style: const TextStyle(color: AppTheme.textGrey, fontSize: 14),
         ),
         actions: [
@@ -533,7 +703,7 @@ class _CategoryManagementScreenState extends State<CategoryManagementScreen>
                 IconButton(
                   icon: const Icon(Icons.edit_outlined,
                       color: Color(0xFF7E97A0), size: 18),
-                  onPressed: () => _showRenameModal(cat),
+                  onPressed: () => _showEditCategoryModal(cat),
                 ),
                 IconButton(
                   icon: const Icon(Icons.delete_outline_rounded,

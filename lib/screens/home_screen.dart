@@ -113,6 +113,8 @@ class HomeScreen extends StatelessWidget {
         '₹ ${availBal.toStringAsFixed(availBal.truncateToDouble() == availBal ? 0 : 2)}';
     final todaySpentStr =
         '₹${appState.todaySpending.toStringAsFixed(appState.todaySpending.truncateToDouble() == appState.todaySpending ? 0 : 2)}';
+    final monthSpentStr =
+        '₹${appState.monthExpense.toStringAsFixed(appState.monthExpense.truncateToDouble() == appState.monthExpense ? 0 : 2)}';
     final incomeStr =
         '₹${appState.monthIncome.toStringAsFixed(appState.monthIncome.truncateToDouble() == appState.monthIncome ? 0 : 2)}';
 
@@ -218,6 +220,16 @@ class HomeScreen extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(height: 8),
+                            const Text(
+                              'This Month',
+                              style: TextStyle(
+                                color: AppTheme.textGrey,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
                             Wrap(
                               spacing: 10,
                               runSpacing: 4,
@@ -245,7 +257,7 @@ class HomeScreen extends StatelessWidget {
                                         size: 13, color: AppTheme.accentPink),
                                     const SizedBox(width: 2),
                                     Text(
-                                      'Spent: $todaySpentStr',
+                                      'Spent: $monthSpentStr',
                                       style: const TextStyle(
                                         color: AppTheme.accentPink,
                                         fontSize: 11,
@@ -255,6 +267,15 @@ class HomeScreen extends StatelessWidget {
                                   ],
                                 ),
                               ],
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              "Today's spending: $todaySpentStr",
+                              style: const TextStyle(
+                                color: AppTheme.textGrey,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
 
                             const SizedBox(height: 8),

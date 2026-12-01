@@ -69,7 +69,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
     // Filter genuine expense transactions for the selected month
     final monthExpenses = appState.transactions.where((t) {
-      if (t.type != TransactionType.expense) return false;
+      if (t.isDeleted || t.type != TransactionType.expense) return false;
       return t.date.year == targetYear && t.date.month == targetMonth;
     }).toList();
 
@@ -77,7 +77,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     final prevMonth = targetMonth == 1 ? 12 : targetMonth - 1;
     final prevYear = targetMonth == 1 ? targetYear - 1 : targetYear;
     final prevExpenses = appState.transactions.where((t) {
-      if (t.type != TransactionType.expense) return false;
+      if (t.isDeleted || t.type != TransactionType.expense) return false;
       return t.date.year == prevYear && t.date.month == prevMonth;
     }).toList();
 
@@ -114,27 +114,41 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       }
     }
 
-    // Category breakdown
+    // Category breakdown (case-insensitive normalization with live custom category visual resolution)
     final Map<String, double> categoryTotals = {};
+    final Map<String, String> categoryDisplayNames = {};
+    final Map<String, Transaction> categorySampleTx = {};
     for (final t in monthExpenses) {
-      final cat = t.category.trim().isEmpty ? 'General' : t.category.trim();
-      categoryTotals[cat] = (categoryTotals[cat] ?? 0.0) + t.amount;
+      final rawCat = t.category.trim().isEmpty ? 'General' : t.category.trim();
+      final normKey = Budget.normalizeCategory(rawCat);
+      categoryTotals[normKey] = (categoryTotals[normKey] ?? 0.0) + t.amount;
+      categoryDisplayNames.putIfAbsent(normKey, () => rawCat);
+      categorySampleTx.putIfAbsent(normKey, () => t);
     }
 
     final List<_CategoryStat> categoryStats = [];
-    categoryTotals.forEach((cat, amt) {
+    categoryTotals.forEach((normKey, amt) {
+      final sample = categorySampleTx[normKey]!;
+      final displayName = categoryDisplayNames[normKey]!;
+      final resolved = appState.resolveCategoryVisual(
+        displayName,
+        isExpense: true,
+        fallbackIcon: sample.icon,
+        fallbackColor: sample.categoryColor,
+      );
+      final title = resolved.name.isNotEmpty ? resolved.name : displayName;
       final ratio = totalSpending > 0 ? (amt / totalSpending) : 0.0;
       final percentStr = '${(ratio * 100).round()}%';
       final formattedAmt =
           '₹${amt.toStringAsFixed(amt.truncateToDouble() == amt ? 0 : 2)}';
       categoryStats.add(
         _CategoryStat(
-          title: cat,
+          title: title,
           amount: formattedAmt,
           percentStr: percentStr,
           ratio: ratio,
-          color: Transaction.colorForCategory(cat),
-          icon: Transaction.iconForCategory(cat),
+          color: resolved.color,
+          icon: resolved.icon,
         ),
       );
     });

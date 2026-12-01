@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'category_model.dart';
 
 /// Transaction types: Expense, Income, Transfer, Lent, Borrowed, RepaymentReceived, RepaymentMade.
 enum TransactionType {
@@ -339,6 +340,9 @@ class Transaction {
       'type': type.name,
       'category': category,
       'categoryColor': categoryColor.toARGB32(),
+      'iconCodePoint': icon.codePoint,
+      'iconFontFamily': icon.fontFamily,
+      if (icon.fontPackage != null) 'iconFontPackage': icon.fontPackage,
       'date': date.toIso8601String(),
       'note': note,
       'sourceAccount': sourceAccount,
@@ -370,7 +374,14 @@ class Transaction {
     final cat = json['category'] as String? ?? 'General';
     final colorVal = json['categoryColor'] as int?;
     final color = colorVal != null ? Color(colorVal) : colorForCategory(cat);
-    final icon = iconForCategory(cat);
+    final iconCodePoint = json['iconCodePoint'] as int?;
+    final icon = iconCodePoint != null
+        ? CategoryItem.resolveIcon(
+            iconCodePoint,
+            fontFamily: json['iconFontFamily'] as String?,
+            fontPackage: json['iconFontPackage'] as String?,
+          )
+        : iconForCategory(cat);
 
     return Transaction(
       id: json['id'] as String? ??

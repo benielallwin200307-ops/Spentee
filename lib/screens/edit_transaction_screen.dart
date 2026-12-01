@@ -5,6 +5,7 @@ import '../state/app_state.dart';
 import '../utils/date_restriction.dart';
 import '../utils/amount_validation.dart';
 import '../models/category_model.dart';
+import 'category_management_screen.dart';
 import '../widgets/spentee_loading.dart';
 import '../widgets/insufficient_balance_dialog.dart';
 
@@ -326,17 +327,89 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                         fontWeight: FontWeight.w800,
                       ),
                     ),
-                    Text(
-                      _selectedType == TransactionType.expense
-                          ? 'Expense'
-                          : _selectedType == TransactionType.income
-                              ? 'Income'
-                              : 'Transfer',
-                      style: const TextStyle(
-                        color: AppTheme.primaryMint,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
+                    Row(
+                      children: [
+                        if (_selectedType != TransactionType.transfer)
+                          GestureDetector(
+                            onTap: () async {
+                              Navigator.pop(ctx);
+                              await Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => const CategoryManagementScreen(),
+                                ),
+                              );
+                              if (!mounted) return;
+                              final updatedCats = _categoriesFor(_selectedType, appState);
+                              CategoryItem? refreshed;
+                              for (final c in updatedCats) {
+                                if (c.id == _selectedCategory.id) {
+                                  refreshed = c;
+                                  break;
+                                }
+                              }
+                              refreshed ??= updatedCats.cast<CategoryItem?>().firstWhere(
+                                    (c) =>
+                                        c!.name.toLowerCase().trim() ==
+                                        _selectedCategory.name.toLowerCase().trim(),
+                                    orElse: () => null,
+                                  );
+                              setState(() {
+                                if (refreshed != null) {
+                                  final prevName = _selectedCategory.name;
+                                  _selectedCategory = refreshed;
+                                  if (_isTitleCategoryDerived &&
+                                      _titleController.text.trim().toLowerCase() ==
+                                          prevName.toLowerCase().trim()) {
+                                    _titleController.text = refreshed.name;
+                                  }
+                                }
+                              });
+                            },
+                            child: Container(
+                              margin: const EdgeInsets.only(right: 8),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: AppTheme.primaryMint
+                                    .withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                    color: AppTheme.primaryMint
+                                        .withValues(alpha: 0.4),
+                                    width: 1),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.add_rounded,
+                                      color: AppTheme.primaryMint, size: 14),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    'Manage',
+                                    style: TextStyle(
+                                      color: AppTheme.primaryMint,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        Text(
+                          _selectedType == TransactionType.expense
+                              ? 'Expense'
+                              : _selectedType == TransactionType.income
+                                  ? 'Income'
+                                  : 'Transfer',
+                          style: const TextStyle(
+                            color: AppTheme.primaryMint,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

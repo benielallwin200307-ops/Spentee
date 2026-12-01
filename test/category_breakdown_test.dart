@@ -1,19 +1,49 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:spentee/models/transaction.dart';
 import 'package:spentee/screens/insights_screen.dart';
 import 'package:spentee/screens/category_breakdown_screen.dart';
+import 'package:spentee/services/notification_service.dart';
+import 'package:spentee/services/sync_service.dart';
 import 'package:spentee/state/app_state.dart';
+import 'package:spentee/utils/date_restriction.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('Interactive Category Breakdown Test Suite', () {
     late AppState appState;
-    final now = DateTime.now();
+    late Directory tempDir;
+    final now = DateTime(2026, 11, 15, 14, 0);
+
+    Future<void> deleteDirCleanly(Directory dir) async {
+      if (!await dir.exists()) return;
+      for (int attempt = 0; attempt < 15; attempt++) {
+        try {
+          await dir.delete(recursive: true);
+          return;
+        } on FileSystemException {
+          await Future<void>.delayed(const Duration(milliseconds: 35));
+        }
+      }
+      try {
+        if (await dir.exists()) {
+          await dir.delete(recursive: true);
+        }
+      } on FileSystemException {
+        // Transient Windows file handle lock during test teardown
+      }
+    }
 
     setUp(() async {
+      NotificationService.instance.setInitialisedForTesting(false, true);
+      SyncService.instance.stopListening();
+      tempDir = await Directory.systemTemp.createTemp('spentee_cat_breakdown_');
       appState = AppState();
+      appState.setStorageDirOverrideForTesting(tempDir);
+      appState.setNowProviderForTesting(() => now);
+      DateRestriction.setNowProviderForTesting(() => now);
 
       // Seed varied transactions for testing
       // 1. Food & Drinks expenses in current month
@@ -112,6 +142,15 @@ void main() {
           categoryColor: const Color(0xFFFFB300),
         ),
       );
+    });
+
+    tearDown(() async {
+      DateRestriction.setNowProviderForTesting(null);
+      NotificationService.instance.setInitialisedForTesting(false, false);
+      SyncService.instance.stopListening();
+      await pumpEventQueue(times: 50);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      await deleteDirCleanly(tempDir);
     });
 
     Widget createTestApp(Widget child, {AppState? customState}) {

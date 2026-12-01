@@ -159,13 +159,17 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       );
     }
     if (_selectedCategory != null) {
-      final match = available.firstWhere(
-        (c) =>
-            c.name.toLowerCase().trim() ==
-            _selectedCategory!.name.toLowerCase().trim(),
-        orElse: () => available.first,
-      );
-      return match;
+      for (final c in available) {
+        if (c.id == _selectedCategory!.id) {
+          return c;
+        }
+      }
+      final normSelected = _selectedCategory!.name.toLowerCase().trim();
+      for (final c in available) {
+        if (c.name.toLowerCase().trim() == normSelected) {
+          return c;
+        }
+      }
     }
     return available.first;
   }

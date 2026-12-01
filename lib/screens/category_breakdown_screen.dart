@@ -103,48 +103,54 @@ class CategoryBreakdownScreen extends StatelessWidget {
     }
   }
 
-  /// Check whether transaction matches the category via Category ID, name, or aliases
+  /// Check whether transaction matches the category via Category ID, exact name,
+  /// or strictly guarded legacy aliases (never hijacking distinct custom categories).
   bool _matchesCategory(Transaction tx, AppState appState) {
-    // 1. Match by Category ID if available
+    final txCat = tx.category.trim().toLowerCase();
+    final targetCat = categoryName.trim().toLowerCase();
+
+    // 1. If categoryId corresponds to a custom category, enforce exact name match
     if (categoryId != null && categoryId!.isNotEmpty) {
       for (final c in appState.customCategories) {
-        if (c.id == categoryId && c.name.trim().toLowerCase() == tx.category.trim().toLowerCase()) {
-          return true;
+        if (c.id == categoryId) {
+          if (c.name.trim().toLowerCase() == txCat) {
+            return true;
+          }
+          if (c.isCustom) {
+            return false;
+          }
+          break;
         }
       }
     }
 
-    // 2. Match exact category name
-    final txCat = tx.category.trim().toLowerCase();
-    final targetCat = categoryName.trim().toLowerCase();
+    // 2. Match exact normalized category name
     if (txCat == targetCat) return true;
 
-    // 3. Match known aliases and parent categories
-    if ((targetCat.contains('food') || targetCat.contains('drink')) &&
-        (txCat.contains('food') || txCat.contains('drink'))) {
-      return true;
+    // 3. Only apply legacy aliases when neither target nor transaction belongs
+    //    to a distinct custom category, using strict legacy alias pairs so words
+    //    like 'Pet Food' never cross-match 'Food & Drinks'.
+    final txMatchesCustom = appState.customCategories
+        .any((c) => c.isCustom && c.name.trim().toLowerCase() == txCat);
+    final targetMatchesCustom = appState.customCategories
+        .any((c) => c.isCustom && c.name.trim().toLowerCase() == targetCat);
+    if (txMatchesCustom || targetMatchesCustom) {
+      return false;
     }
-    if ((targetCat.contains('travel') || targetCat.contains('transport')) &&
-        (txCat.contains('travel') || txCat.contains('transport'))) {
-      return true;
-    }
-    if ((targetCat.contains('bill') || targetCat.contains('utilit')) &&
-        (txCat.contains('bill') || txCat.contains('utilit'))) {
-      return true;
-    }
-    if (targetCat.contains('shop') && txCat.contains('shop')) {
-      return true;
-    }
-    if ((targetCat.contains('entertain') || targetCat.contains('game')) &&
-        (txCat.contains('entertain') || txCat.contains('game'))) {
-      return true;
-    }
-    if (targetCat.contains('grocer') && txCat.contains('grocer')) {
-      return true;
-    }
-    if ((targetCat.contains('health') || targetCat.contains('medic')) &&
-        (txCat.contains('health') || txCat.contains('medic'))) {
-      return true;
+
+    const legacyAliases = <String, Set<String>>{
+      'food & drinks': {'food & drinks', 'food & dining'},
+      'transport': {'transport', 'travel'},
+      'bills & utilities': {'bills & utilities', 'bills'},
+      'entertainment': {'entertainment', 'games'},
+      'groceries': {'groceries'},
+      'health & care': {'health & care', 'health', 'medical'},
+      'shopping': {'shopping'},
+    };
+    for (final group in legacyAliases.values) {
+      if (group.contains(targetCat) && group.contains(txCat)) {
+        return true;
+      }
     }
 
     return false;
@@ -166,6 +172,20 @@ class CategoryBreakdownScreen extends StatelessWidget {
     // Sort descending by transaction date
     matchingTxs.sort((a, b) => b.date.compareTo(a.date));
 
+    // Resolve live category visual so edited/custom categories always match
+    final resolvedVisual = appState.resolveCategoryVisual(
+      categoryName,
+      isExpense: true,
+      fallbackIcon: matchingTxs.isNotEmpty ? matchingTxs.first.icon : categoryIcon,
+      fallbackColor: matchingTxs.isNotEmpty
+          ? matchingTxs.first.categoryColor
+          : categoryColor,
+    );
+    final displayTitle =
+        resolvedVisual.name.isNotEmpty ? resolvedVisual.name : categoryName;
+    final displayColor = resolvedVisual.color;
+    final displayIcon = resolvedVisual.icon;
+
     // Dynamic totals
     final double totalSpent = matchingTxs.fold<double>(0.0, (sum, tx) => sum + tx.amount);
     final int txCount = matchingTxs.length;
@@ -185,7 +205,7 @@ class CategoryBreakdownScreen extends StatelessWidget {
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Text(
-          categoryName,
+          displayTitle,
           style: const TextStyle(
             color: Colors.white,
             fontSize: 20,
@@ -218,7 +238,14 @@ class CategoryBreakdownScreen extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
                   children: [
                     // 1. Hero Category Summary Card
-                    _buildSummaryCard(context, totalSpent, txCount),
+                    _buildSummaryCard(
+                      context,
+                      totalSpent,
+                      txCount,
+                      displayTitle: displayTitle,
+                      displayColor: displayColor,
+                      displayIcon: displayIcon,
+                    ),
 
                     const SizedBox(height: 20),
 
@@ -261,7 +288,11 @@ class CategoryBreakdownScreen extends StatelessWidget {
 
                     // 3. Transactions List or Empty State
                     if (matchingTxs.isEmpty)
-                      _buildEmptyState()
+                      _buildEmptyState(
+                        displayTitle: displayTitle,
+                        displayColor: displayColor,
+                        displayIcon: displayIcon,
+                      )
                     else
                       ...matchingTxs.map((tx) => _buildTransactionItem(context, tx)),
                   ],
@@ -272,7 +303,14 @@ class CategoryBreakdownScreen extends StatelessWidget {
   }
 
   /// 1. Hero Category Summary Card
-  Widget _buildSummaryCard(BuildContext context, double totalSpent, int txCount) {
+  Widget _buildSummaryCard(
+    BuildContext context,
+    double totalSpent,
+    int txCount, {
+    required String displayTitle,
+    required Color displayColor,
+    required IconData displayIcon,
+  }) {
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
@@ -300,16 +338,16 @@ class CategoryBreakdownScreen extends StatelessWidget {
                 width: 44,
                 height: 44,
                 decoration: BoxDecoration(
-                  color: categoryColor.withValues(alpha: 0.16),
+                  color: displayColor.withValues(alpha: 0.16),
                   shape: BoxShape.circle,
                   border: Border.all(
-                    color: categoryColor.withValues(alpha: 0.5),
+                    color: displayColor.withValues(alpha: 0.5),
                     width: 1.5,
                   ),
                 ),
                 child: Icon(
-                  categoryIcon,
-                  color: categoryColor,
+                  displayIcon,
+                  color: displayColor,
                   size: 22,
                 ),
               ),
@@ -319,7 +357,7 @@ class CategoryBreakdownScreen extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      categoryName,
+                      displayTitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -424,10 +462,10 @@ class CategoryBreakdownScreen extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 decoration: BoxDecoration(
-                  color: categoryColor.withValues(alpha: 0.12),
+                  color: displayColor.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
-                    color: categoryColor.withValues(alpha: 0.3),
+                    color: displayColor.withValues(alpha: 0.3),
                     width: 1,
                   ),
                 ),
@@ -435,7 +473,7 @@ class CategoryBreakdownScreen extends StatelessWidget {
                   txCount == 1 ? '1 transaction' : '$txCount transactions',
                   key: const ValueKey('category_tx_count_chip'),
                   style: TextStyle(
-                    color: categoryColor,
+                    color: displayColor,
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
                   ),
@@ -449,7 +487,11 @@ class CategoryBreakdownScreen extends StatelessWidget {
   }
 
   /// 2. Empty State Widget
-  Widget _buildEmptyState() {
+  Widget _buildEmptyState({
+    required String displayTitle,
+    required Color displayColor,
+    required IconData displayIcon,
+  }) {
     return Container(
       key: const ValueKey('category_empty_state'),
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 48),
@@ -468,18 +510,18 @@ class CategoryBreakdownScreen extends StatelessWidget {
             width: 60,
             height: 60,
             decoration: BoxDecoration(
-              color: categoryColor.withValues(alpha: 0.12),
+              color: displayColor.withValues(alpha: 0.12),
               shape: BoxShape.circle,
             ),
             child: Icon(
-              categoryIcon,
-              color: categoryColor,
+              displayIcon,
+              color: displayColor,
               size: 28,
             ),
           ),
           const SizedBox(height: 16),
           Text(
-            'No $categoryName Transactions',
+            'No $displayTitle Transactions',
             textAlign: TextAlign.center,
             style: const TextStyle(
               color: Colors.white,
@@ -489,7 +531,7 @@ class CategoryBreakdownScreen extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            'No expenses recorded for $categoryName in $periodLabel.',
+            'No expenses recorded for $displayTitle in $periodLabel.',
             textAlign: TextAlign.center,
             style: const TextStyle(
               color: Color(0xFF8E9DAE),

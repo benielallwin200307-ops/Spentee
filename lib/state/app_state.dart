@@ -385,7 +385,34 @@ class AppState extends ChangeNotifier {
             continue;
           }
           final local = customMap[remote.id];
-          if (local == null || remote.updatedAt.isAfter(local.updatedAt) || remote.updatedAt.isAtSameMomentAs(local.updatedAt)) {
+          final localTombstone = _deletedCategoryTombstones[remote.id];
+
+          if (remote.isDeleted) {
+            if (local == null ||
+                remote.updatedAt.isAfter(local.updatedAt) ||
+                remote.updatedAt.isAtSameMomentAs(local.updatedAt)) {
+              customMap.remove(remote.id);
+              if (localTombstone == null ||
+                  remote.updatedAt.isAfter(localTombstone.updatedAt)) {
+                _deletedCategoryTombstones[remote.id] =
+                    remote.userId == null && _userUid.isNotEmpty
+                        ? remote.copyWith(userId: _userUid)
+                        : remote;
+              }
+            }
+            continue;
+          }
+
+          if (localTombstone != null &&
+              localTombstone.updatedAt.isAfter(remote.updatedAt)) {
+            // Local deletion is newer than remote active version; preserve deletion
+            continue;
+          }
+
+          if (local == null ||
+              remote.updatedAt.isAfter(local.updatedAt) ||
+              remote.updatedAt.isAtSameMomentAs(local.updatedAt)) {
+            _deletedCategoryTombstones.remove(remote.id);
             customMap[remote.id] = remote.userId == null && _userUid.isNotEmpty
                 ? remote.copyWith(userId: _userUid)
                 : remote;
@@ -459,6 +486,9 @@ class AppState extends ChangeNotifier {
         ..._customCategories.where((c) => !c.isCustom),
         ..._customCategories
             .where((c) => c.isCustom && (c.userId == null || c.userId == _userUid))
+            .map((c) => c.userId == null && _userUid.isNotEmpty ? c.copyWith(userId: _userUid) : c),
+        ..._deletedCategoryTombstones.values
+            .where((c) => c.userId == null || c.userId == _userUid)
             .map((c) => c.userId == null && _userUid.isNotEmpty ? c.copyWith(userId: _userUid) : c),
       ];
       final result = await SyncService.instance.performMigration(
@@ -2161,6 +2191,7 @@ class AppState extends ChangeNotifier {
         await saveBudgetCyclesToStorage();
       }
       refreshRoast();
+      rescheduleNotifications();
       notifyListeners();
       await saveBudgetsToStorage();
       SyncService.instance.deleteBudgetRemote(id);
@@ -2869,13 +2900,56 @@ class AppState extends ChangeNotifier {
   ];
 
   late final List<CategoryItem> _customCategories = List.from(defaultCategories);
+  final Map<String, CategoryItem> _deletedCategoryTombstones = {};
 
   void _resetCategoriesToDefaults() {
     _customCategories.clear();
     _customCategories.addAll(defaultCategories);
+    _deletedCategoryTombstones.clear();
   }
 
   List<CategoryItem> get customCategories => List.unmodifiable(_customCategories);
+
+  /// Resolves the canonical [CategoryItem] (for live icon, color, and display
+  /// name) from active [customCategories], then deleted-category tombstones,
+  /// falling back to supplied [fallbackIcon]/[fallbackColor] or built-in maps.
+  CategoryItem resolveCategoryVisual(
+    String categoryName, {
+    bool? isExpense,
+    IconData? fallbackIcon,
+    Color? fallbackColor,
+  }) {
+    final norm = Budget.normalizeCategory(categoryName);
+    CategoryItem? nameFallback;
+    for (final c in _customCategories) {
+      if (Budget.normalizeCategory(c.name) == norm) {
+        if (isExpense == null || c.isExpense == isExpense) {
+          return c;
+        }
+        nameFallback ??= c;
+      }
+    }
+    if (nameFallback != null) return nameFallback;
+
+    for (final c in _deletedCategoryTombstones.values) {
+      if (Budget.normalizeCategory(c.name) == norm) {
+        if (isExpense == null || c.isExpense == isExpense) {
+          return c;
+        }
+        nameFallback ??= c;
+      }
+    }
+    if (nameFallback != null) return nameFallback;
+
+    return CategoryItem(
+      id: 'cat_resolved_${norm.replaceAll(' ', '_')}',
+      name: categoryName.trim().isEmpty ? 'Others' : categoryName.trim(),
+      isExpense: isExpense ?? true,
+      isCustom: false,
+      icon: fallbackIcon ?? Transaction.iconForCategory(categoryName),
+      color: fallbackColor ?? Transaction.colorForCategory(categoryName),
+    );
+  }
 
   Future<File?> _getCategoriesFile() async {
     try {
@@ -2906,7 +2980,10 @@ class AppState extends ChangeNotifier {
     try {
       final file = await _getCategoriesFile();
       if (file == null) return;
-      final data = _customCategories.map((c) => c.toJson()).toList();
+      final data = [
+        ..._customCategories.map((c) => c.toJson()),
+        ..._deletedCategoryTombstones.values.map((c) => c.toJson()),
+      ];
       await file.writeAsString(jsonEncode(data));
     } catch (e) {
       debugPrint('Error saving categories to storage: $e');
@@ -2929,19 +3006,22 @@ class AppState extends ChangeNotifier {
               if (item is Map<String, dynamic>) {
                 final cat = CategoryItem.fromJson(item);
                 if (!cat.isCustom) {
-                  loaded.add(cat);
-                } else if (_userUid.isEmpty) {
-                  // Guest mode: only allow guest or unassigned custom categories
-                  if (cat.userId == null || cat.userId!.startsWith('local_')) {
+                  if (!cat.isDeleted) {
                     loaded.add(cat);
                   }
                 } else {
-                  // Authenticated mode: strictly isolate to current user UID
-                  if (cat.userId == null) {
-                    // Backfill with current user UID so it belongs to this account
-                    loaded.add(cat.copyWith(userId: _userUid));
-                  } else if (cat.userId == _userUid) {
-                    loaded.add(cat);
+                  final belongsToUser = _userUid.isEmpty
+                      ? (cat.userId == null || cat.userId!.startsWith('local_'))
+                      : (cat.userId == null || cat.userId == _userUid);
+                  if (!belongsToUser) continue;
+
+                  final scopedCat = (_userUid.isNotEmpty && cat.userId == null)
+                      ? cat.copyWith(userId: _userUid)
+                      : cat;
+                  if (scopedCat.isDeleted) {
+                    _deletedCategoryTombstones[scopedCat.id] = scopedCat;
+                  } else {
+                    loaded.add(scopedCat);
                   }
                 }
               }
@@ -2969,20 +3049,25 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> addCustomCategory(CategoryItem cat) async {
+    final trimmedName = cat.name.trim();
+    if (trimmedName.length < 2) return;
     // Avoid duplicate names (case-insensitive) for the same transaction type
     final exists = _customCategories.any(
       (c) =>
-          c.name.toLowerCase().trim() == cat.name.toLowerCase().trim() &&
+          c.name.toLowerCase().trim() == trimmedName.toLowerCase() &&
           c.isExpense == cat.isExpense,
     );
     if (exists) return;
 
     final targetUserId = _userUid.isNotEmpty ? _userUid : cat.userId;
     final syncedCat = cat.copyWith(
-      id: cat.id.isEmpty ? 'cat_${DateTime.now().millisecondsSinceEpoch}' : cat.id,
+      id: cat.id.isEmpty ? 'cat_${_nowProvider().millisecondsSinceEpoch}' : cat.id,
+      name: trimmedName,
       userId: targetUserId,
-      updatedAt: DateTime.now(),
+      updatedAt: _nowProvider(),
+      isDeleted: false,
     );
+    _deletedCategoryTombstones.remove(syncedCat.id);
     _customCategories.add(syncedCat);
     notifyListeners();
     await saveCategoriesToStorage();
@@ -2991,85 +3076,176 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> renameCategory(String id, String newName) async {
+  /// Updates an existing custom category's name, icon, and/or accent color,
+  /// safely propagating changes to matching transactions (without losing fields)
+  /// and current/historical monthly budgets.
+  Future<bool> updateCategory({
+    required String id,
+    String? name,
+    IconData? icon,
+    Color? color,
+  }) async {
     final idx = _customCategories.indexWhere((c) => c.id == id);
-    if (idx >= 0) {
-      final oldName = _customCategories[idx].name;
-      final syncedCat = _customCategories[idx].copyWith(
-        name: newName.trim(),
-        updatedAt: DateTime.now(),
-        userId: _userUid.isNotEmpty ? _userUid : _customCategories[idx].userId,
-      );
-      _customCategories[idx] = syncedCat;
+    if (idx < 0) return false;
 
-      // Protect historical transactions: update any matching old category name
-      bool txsUpdated = false;
-      for (int i = 0; i < _transactions.length; i++) {
-        if (_transactions[i].category.toLowerCase().trim() ==
-            oldName.toLowerCase().trim()) {
-          _transactions[i] = Transaction(
-            id: _transactions[i].id,
-            title: _transactions[i].title == oldName ? newName : _transactions[i].title,
-            amount: _transactions[i].amount,
-            type: _transactions[i].type,
-            category: newName,
-            icon: _transactions[i].icon,
-            categoryColor: _transactions[i].categoryColor,
-            date: _transactions[i].date,
-            note: _transactions[i].note,
-            updatedAt: DateTime.now(),
-          );
-          txsUpdated = true;
-        }
-      }
+    final existing = _customCategories[idx];
+    final oldName = existing.name;
+    final trimmedNewName = (name ?? oldName).trim();
+    if (trimmedNewName.length < 2) return false;
 
-      notifyListeners();
-      await saveCategoriesToStorage();
-      if (syncedCat.isCustom) {
-        SyncService.instance.syncCategory(syncedCat);
-      }
-      if (txsUpdated) {
-        await saveTransactionsToStorage();
-        SyncService.instance.syncAllTransactions(_transactions);
+    final normNew = Budget.normalizeCategory(trimmedNewName);
+    final normOld = Budget.normalizeCategory(oldName);
+
+    // Block renaming into a duplicate name of the same transaction type
+    final isDuplicate = _customCategories.any(
+      (c) =>
+          c.id != id &&
+          c.isExpense == existing.isExpense &&
+          Budget.normalizeCategory(c.name) == normNew,
+    );
+    if (isDuplicate) return false;
+
+    final now = _nowProvider();
+    final syncedCat = existing.copyWith(
+      name: trimmedNewName,
+      icon: icon ?? existing.icon,
+      color: color ?? existing.color,
+      updatedAt: now,
+      userId: _userUid.isNotEmpty ? _userUid : existing.userId,
+    );
+    _customCategories[idx] = syncedCat;
+
+    // Update historical transactions matching this category & type safely via copyWith
+    bool txsUpdated = false;
+    final updatedTxsToSync = <Transaction>[];
+    for (int i = 0; i < _transactions.length; i++) {
+      final tx = _transactions[i];
+      final matchesType = existing.isExpense
+          ? tx.type == TransactionType.expense
+          : tx.type == TransactionType.income;
+      if (matchesType && Budget.normalizeCategory(tx.category) == normOld) {
+        final titleWasCategoryDerived = tx.title.trim().isEmpty ||
+            Budget.normalizeCategory(tx.title) == normOld;
+        final updatedTx = tx.copyWith(
+          title: titleWasCategoryDerived ? trimmedNewName : tx.title,
+          category: trimmedNewName,
+          icon: syncedCat.icon,
+          categoryColor: syncedCat.color,
+          updatedAt: now,
+        );
+        _transactions[i] = updatedTx;
+        updatedTxsToSync.add(updatedTx);
+        txsUpdated = true;
       }
     }
+
+    // Update matching current & historical expense budgets so spent totals stay accurate
+    bool budgetsUpdated = false;
+    bool cyclesUpdated = false;
+    final updatedBudgetsToSync = <Budget>[];
+    final deletedBudgetIds = <String>[];
+    if (existing.isExpense && normOld != normNew) {
+      for (int i = 0; i < _budgets.length; i++) {
+        final b = _budgets[i];
+        if (!b.isDeleted && Budget.normalizeCategory(b.category) == normOld) {
+          final collisionIdx = _budgets.indexWhere(
+            (other) =>
+                other.id != b.id &&
+                !other.isDeleted &&
+                other.year == b.year &&
+                other.month == b.month &&
+                Budget.normalizeCategory(other.category) == normNew,
+          );
+          if (collisionIdx >= 0) {
+            final targetBudget = _budgets[collisionIdx];
+            final mergedLimit = targetBudget.limitAmount + b.limitAmount;
+            final safeLimit = mergedLimit > AmountValidation.maxAmount
+                ? (targetBudget.limitAmount > AmountValidation.maxAmount
+                    ? targetBudget.limitAmount
+                    : AmountValidation.maxAmount)
+                : mergedLimit;
+            final merged = targetBudget.copyWith(
+              limitAmount: safeLimit,
+              updatedAt: now,
+            );
+            _budgets[collisionIdx] = merged;
+            updatedBudgetsToSync.add(merged);
+            deletedBudgetIds.add(b.id);
+            _budgets[i] = b.copyWith(isDeleted: true, updatedAt: now);
+          } else {
+            final updatedBudget = b.copyWith(
+              category: trimmedNewName,
+              updatedAt: now,
+            );
+            _budgets[i] = updatedBudget;
+            updatedBudgetsToSync.add(updatedBudget);
+          }
+          if (_initializedBudgetMonths.add(Budget.monthKey(b.year, b.month))) {
+            cyclesUpdated = true;
+          }
+          budgetsUpdated = true;
+        }
+      }
+      if (deletedBudgetIds.isNotEmpty) {
+        _budgets.removeWhere((b) => deletedBudgetIds.contains(b.id));
+      }
+      _deduplicateBudgets();
+    }
+
+    refreshRoast();
+    if (budgetsUpdated) {
+      rescheduleNotifications();
+    }
+    notifyListeners();
+
+    await saveCategoriesToStorage();
+    if (syncedCat.isCustom &&
+        (_userUid.isEmpty || !_userUid.startsWith('local_'))) {
+      SyncService.instance.syncCategory(syncedCat);
+    }
+    if (txsUpdated) {
+      await saveTransactionsToStorage();
+      if (_userUid.isNotEmpty && !_userUid.startsWith('local_')) {
+        SyncService.instance.syncAllTransactions(updatedTxsToSync);
+      }
+    }
+    if (cyclesUpdated) {
+      await saveBudgetCyclesToStorage();
+    }
+    if (budgetsUpdated) {
+      await saveBudgetsToStorage();
+      for (final b in updatedBudgetsToSync) {
+        SyncService.instance.syncBudget(b);
+      }
+      for (final delId in deletedBudgetIds) {
+        SyncService.instance.deleteBudgetRemote(delId);
+      }
+    }
+    return true;
   }
 
+  Future<bool> renameCategory(String id, String newName) {
+    return updateCategory(id: id, name: newName);
+  }
+
+  /// Deletes a custom category from pickers for new entries while safely
+  /// preserving historical transactions (category, title, icon, color) and
+  /// historical monthly budget calculations.
   Future<void> deleteCategory(String id) async {
     final idx = _customCategories.indexWhere((c) => c.id == id && c.isCustom);
-    if (idx >= 0) {
-      final oldName = _customCategories[idx].name;
-      _customCategories.removeAt(idx);
+    if (idx < 0) return;
 
-      // Reassign transactions referencing the deleted custom category to 'Others' to maintain data integrity
-      bool txsUpdated = false;
-      for (int i = 0; i < _transactions.length; i++) {
-        if (_transactions[i].category.toLowerCase().trim() ==
-            oldName.toLowerCase().trim()) {
-          _transactions[i] = Transaction(
-            id: _transactions[i].id,
-            title: _transactions[i].title == oldName ? 'Others' : _transactions[i].title,
-            amount: _transactions[i].amount,
-            type: _transactions[i].type,
-            category: 'Others',
-            icon: Icons.more_horiz_rounded,
-            categoryColor: AppTheme.textGrey,
-            date: _transactions[i].date,
-            note: _transactions[i].note,
-            updatedAt: DateTime.now(),
-          );
-          txsUpdated = true;
-        }
-      }
+    final removed = _customCategories.removeAt(idx);
+    final now = _nowProvider();
+    _deletedCategoryTombstones[removed.id] = removed.copyWith(
+      isDeleted: true,
+      updatedAt: now,
+      userId: _userUid.isNotEmpty ? _userUid : removed.userId,
+    );
 
-      notifyListeners();
-      await saveCategoriesToStorage();
-      SyncService.instance.deleteCategoryRemote(id);
-      if (txsUpdated) {
-        await saveTransactionsToStorage();
-        SyncService.instance.syncAllTransactions(_transactions);
-      }
-    }
+    notifyListeners();
+    await saveCategoriesToStorage();
+    SyncService.instance.deleteCategoryRemote(id);
   }
 
   // Dynamic Roasts State

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import '../models/budget.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
-import '../models/transaction.dart';
 import '../utils/amount_validation.dart';
 import '../widgets/monthly_budget_summary_card.dart';
 
@@ -187,22 +186,30 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
                         icon: const Icon(Icons.arrow_drop_down_rounded,
                             color: AppTheme.primaryMint),
                         items: categories.map((cat) {
+                          final catVisual = appState.resolveCategoryVisual(
+                            cat,
+                            isExpense: true,
+                          );
                           return DropdownMenuItem<String>(
                             value: cat,
                             child: Row(
                               children: [
                                 Icon(
-                                  Transaction.iconForCategory(cat),
-                                  color: Transaction.colorForCategory(cat),
+                                  catVisual.icon,
+                                  color: catVisual.color,
                                   size: 18,
                                 ),
                                 const SizedBox(width: 10),
-                                Text(
-                                  cat,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
+                                Expanded(
+                                  child: Text(
+                                    cat,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
                                 ),
                               ],
@@ -852,6 +859,10 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
                   separatorBuilder: (context, index) => const SizedBox(height: 12),
                   itemBuilder: (context, index) {
                     final b = budgets[index];
+                    final catVisual = appState.resolveCategoryVisual(
+                      b.category,
+                      isExpense: true,
+                    );
                     final spent = b.calculateSpent(transactions);
                     final ratio = b.calculateRatio(transactions);
                     final remaining = b.calculateRemaining(transactions);
@@ -881,19 +892,17 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
                                 width: 44,
                                 height: 44,
                                 decoration: BoxDecoration(
-                                  color: Transaction.colorForCategory(b.category)
-                                      .withValues(alpha: 0.16),
+                                  color: catVisual.color.withValues(alpha: 0.16),
                                   borderRadius: BorderRadius.circular(12),
                                   border: Border.all(
-                                    color: Transaction.colorForCategory(b.category)
-                                        .withValues(alpha: 0.3),
+                                    color: catVisual.color.withValues(alpha: 0.3),
                                     width: 1,
                                   ),
                                 ),
                                 alignment: Alignment.center,
                                 child: Icon(
-                                  Transaction.iconForCategory(b.category),
-                                  color: Transaction.colorForCategory(b.category),
+                                  catVisual.icon,
+                                  color: catVisual.color,
                                   size: 22,
                                 ),
                               ),

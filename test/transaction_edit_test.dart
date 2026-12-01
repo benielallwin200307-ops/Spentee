@@ -56,7 +56,7 @@ void main() {
         category: 'Salary',
         icon: Icons.account_balance_wallet_rounded,
         categoryColor: Colors.green,
-        date: now.subtract(const Duration(days: 1)),
+        date: DateTime(now.year, now.month, 1, 9, 0),
       );
 
       await appState.addTransaction(initialSalary);

@@ -1,10 +1,10 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../models/budget.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../models/transaction.dart';
 import 'transactions_screen.dart';
-import '../utils/date_restriction.dart';
 import '../services/financial_intelligence_engine.dart';
 import 'chat_screen.dart';
 import 'category_breakdown_screen.dart';
@@ -63,6 +63,7 @@ class InsightsScreen extends StatefulWidget {
 class _InsightsScreenState extends State<InsightsScreen> {
   // ── State fields ──────────────────────────────────────────────────────────
   late DateTime _selectedPeriod;
+  bool _periodInitialized = false;
   _PeriodMode _periodMode = _PeriodMode.month;
   int _trendPage = 0; // 0 = latest 6 months, positive = older windows
   final PageController _trendPageController = PageController(initialPage: 0);
@@ -81,6 +82,16 @@ class _InsightsScreenState extends State<InsightsScreen> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_periodInitialized) {
+      _periodInitialized = true;
+      final now = AppStateScope.of(context).currentDateTime;
+      _selectedPeriod = DateTime(now.year, now.month, 1);
+    }
+  }
+
+  @override
   void dispose() {
     _trendPageController.dispose();
     super.dispose();
@@ -88,11 +99,11 @@ class _InsightsScreenState extends State<InsightsScreen> {
 
   // ── Period navigation ──────────────────────────────────────────────────────
 
-  bool get _canGoNextPeriod {
-    final now = DateTime.now();
+  bool _canGoNextPeriodFor(DateTime now) {
+    final localToday = DateTime(now.year, now.month, now.day);
     switch (_periodMode) {
       case _PeriodMode.day:
-        return _selectedPeriod.isBefore(DateRestriction.localToday);
+        return _selectedPeriod.isBefore(localToday);
       case _PeriodMode.month:
         return _selectedPeriod.year < now.year ||
             (_selectedPeriod.year == now.year && _selectedPeriod.month < now.month);
@@ -117,8 +128,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
     });
   }
 
-  void _nextPeriod() {
-    if (!_canGoNextPeriod) return;
+  void _nextPeriod(DateTime now) {
+    if (!_canGoNextPeriodFor(now)) return;
     setState(() {
       switch (_periodMode) {
         case _PeriodMode.day:
@@ -135,19 +146,21 @@ class _InsightsScreenState extends State<InsightsScreen> {
   }
 
   void _selectMonth(DateTime date) {
+    final now = AppStateScope.of(context).currentDateTime;
+    final target = DateTime(date.year, date.month, 1);
+    final currentMonth = DateTime(now.year, now.month, 1);
     setState(() {
-      _selectedPeriod = DateRestriction.clampToCurrentMonth(date);
+      _selectedPeriod = target.isAfter(currentMonth) ? currentMonth : target;
       _periodMode = _PeriodMode.month;
     });
   }
 
   // ── Trend page navigation ─────────────────────────────────────────────────
 
-  bool _canGoOlderTrend(List<Transaction> allTxs) {
+  bool _canGoOlderTrend(List<Transaction> allTxs, DateTime now) {
     if (allTxs.isEmpty) return false;
     final earliestTxDate = allTxs.map((t) => t.date).reduce((a, b) => a.isBefore(b) ? a : b);
     final earliestMonth = DateTime(earliestTxDate.year, earliestTxDate.month, 1);
-    final now = DateTime.now();
     final baseMonth = DateTime(now.year, now.month - (_trendPage * 6), 1);
     final currentWindowStart = DateTime(baseMonth.year, baseMonth.month - 5, 1);
     return currentWindowStart.isAfter(earliestMonth);
@@ -155,8 +168,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
 
   bool get _canGoNewerTrend => _trendPage > 0;
 
-  void _olderTrend(List<Transaction> allTxs) {
-    if (!_canGoOlderTrend(allTxs)) return;
+  void _olderTrend(List<Transaction> allTxs, DateTime now) {
+    if (!_canGoOlderTrend(allTxs, now)) return;
     setState(() { _trendPage++; });
   }
 
@@ -182,13 +195,14 @@ class _InsightsScreenState extends State<InsightsScreen> {
 
   // ── Period picker dialog ──────────────────────────────────────────────────
 
-  void _showPeriodPicker() async {
+  void _showPeriodPicker(DateTime currentNow) async {
     final selection = await showDialog<_CalendarSelection>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.7),
       builder: (ctx) => _InsightCalendarDialog(
         initialDate: _selectedPeriod,
         initialMode: _periodMode,
+        currentNow: currentNow,
       ),
     );
 
@@ -246,57 +260,6 @@ class _InsightsScreenState extends State<InsightsScreen> {
     return value.toStringAsFixed(0);
   }
 
-  /// Map category name to icon
-  IconData _iconForCategory(String category) {
-    final cat = category.toLowerCase();
-    if (cat.contains('food') || cat.contains('dining') || cat.contains('drink')) {
-      return Icons.restaurant_rounded;
-    }
-    if (cat.contains('shop')) {
-      return Icons.shopping_bag_rounded;
-    }
-    if (cat.contains('transport') || cat.contains('cab') || cat.contains('car') || cat.contains('fuel')) {
-      return Icons.directions_car_rounded;
-    }
-    if (cat.contains('bill') || cat.contains('utilit') || cat.contains('electric') || cat.contains('wifi')) {
-      return Icons.receipt_long_rounded;
-    }
-    if (cat.contains('entertain') || cat.contains('game') || cat.contains('movie')) {
-      return Icons.sports_esports_rounded;
-    }
-    if (cat.contains('grocer')) {
-      return Icons.local_grocery_store_rounded;
-    }
-    if (cat.contains('health') || cat.contains('medical')) {
-      return Icons.medical_services_rounded;
-    }
-    return Icons.more_horiz_rounded;
-  }
-
-  /// Map category name to curated color
-  Color _colorForCategory(String category) {
-    final cat = category.toLowerCase();
-    if (cat.contains('food') || cat.contains('dining') || cat.contains('drink')) {
-      return const Color(0xFFFF3366); // Neon pink/coral
-    }
-    if (cat.contains('shop')) {
-      return const Color(0xFFD946EF); // Magenta / vibrant purple
-    }
-    if (cat.contains('transport') || cat.contains('cab') || cat.contains('car') || cat.contains('fuel')) {
-      return const Color(0xFF00E5FF); // Vibrant cyan
-    }
-    if (cat.contains('bill') || cat.contains('utilit') || cat.contains('electric') || cat.contains('wifi')) {
-      return const Color(0xFFFF9100); // Warm amber / orange
-    }
-    if (cat.contains('entertain') || cat.contains('game') || cat.contains('movie')) {
-      return const Color(0xFFA855F7); // Purple accent
-    }
-    if (cat.contains('grocer')) {
-      return const Color(0xFF10B981);
-    }
-    return const Color(0xFF00E676); // Mint green for Others
-  }
-
   // Period label based on current mode
   String get _periodLabel {
     switch (_periodMode) {
@@ -312,20 +275,19 @@ class _InsightsScreenState extends State<InsightsScreen> {
   List<Transaction> _filterTxs(List<Transaction> allTxs) {
     switch (_periodMode) {
       case _PeriodMode.day:
-        return allTxs.where((tx) => tx.date.year == _selectedPeriod.year && tx.date.month == _selectedPeriod.month && tx.date.day == _selectedPeriod.day).toList();
+        return allTxs.where((tx) => !tx.isDeleted && tx.date.year == _selectedPeriod.year && tx.date.month == _selectedPeriod.month && tx.date.day == _selectedPeriod.day).toList();
       case _PeriodMode.month:
-        return allTxs.where((tx) => tx.date.year == _selectedPeriod.year && tx.date.month == _selectedPeriod.month).toList();
+        return allTxs.where((tx) => !tx.isDeleted && tx.date.year == _selectedPeriod.year && tx.date.month == _selectedPeriod.month).toList();
       case _PeriodMode.year:
-        return allTxs.where((tx) => tx.date.year == _selectedPeriod.year).toList();
+        return allTxs.where((tx) => !tx.isDeleted && tx.date.year == _selectedPeriod.year).toList();
     }
   }
 
-  List<_MonthTrendData> _generateSixMonthTrends(List<Transaction> allTxs) {
+  List<_MonthTrendData> _generateSixMonthTrends(List<Transaction> allTxs, DateTime now) {
     if (allTxs.isEmpty) {
       return [];
     }
 
-    final now = DateTime.now();
     final earliestTxDate = allTxs.map((t) => t.date).reduce((a, b) => a.isBefore(b) ? a : b);
     final earliestMonth = DateTime(earliestTxDate.year, earliestTxDate.month, 1);
 
@@ -341,7 +303,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
       if (mDate.isBefore(earliestMonth)) continue;
 
       final mTransactions = allTxs.where((tx) {
-        return tx.date.year == mDate.year && tx.date.month == mDate.month;
+        return !tx.isDeleted && tx.date.year == mDate.year && tx.date.month == mDate.month;
       });
       double mInc = 0.0;
       double mExp = 0.0;
@@ -365,10 +327,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
   @override
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
-    final allTxs = appState.transactions;
-
-    // final targetYear = _selectedPeriod.year; // removed, not needed
-    // final targetMonth = _selectedPeriod.month; // removed, not needed
+    final currentNow = appState.currentDateTime;
+    final allTxs = appState.transactions.where((tx) => !tx.isDeleted).toList();
 
     // Filter transactions for the currently selected period based on mode
     final List<Transaction> periodTxs = _filterTxs(allTxs);
@@ -377,14 +337,19 @@ class _InsightsScreenState extends State<InsightsScreen> {
     double totalIncome = 0.0;
     double totalSpent = 0.0;
     final categoryTotals = <String, double>{};
+    final categoryDisplayNames = <String, String>{};
+    final categorySampleTxs = <String, Transaction>{};
 
     for (final tx in periodTxs) {
       if (tx.type == TransactionType.income) {
         totalIncome += tx.amount;
       } else if (tx.type == TransactionType.expense) {
         totalSpent += tx.amount;
-        final catKey = tx.category.trim();
-        categoryTotals[catKey] = (categoryTotals[catKey] ?? 0.0) + tx.amount;
+        final rawCat = tx.category.trim().isEmpty ? 'Others' : tx.category.trim();
+        final normKey = Budget.normalizeCategory(rawCat);
+        categoryTotals[normKey] = (categoryTotals[normKey] ?? 0.0) + tx.amount;
+        categoryDisplayNames.putIfAbsent(normKey, () => rawCat);
+        categorySampleTxs.putIfAbsent(normKey, () => tx);
       }
     }
 
@@ -438,54 +403,45 @@ class _InsightsScreenState extends State<InsightsScreen> {
       final sortedKeys = categoryTotals.keys.toList()
         ..sort((a, b) => categoryTotals[b]!.compareTo(categoryTotals[a]!));
 
-      for (final cat in sortedKeys) {
-        final amount = categoryTotals[cat]!;
+      for (final normKey in sortedKeys) {
+        final amount = categoryTotals[normKey]!;
         final ratio = amount / totalSpent;
         final percent = '${(ratio * 100).round()}%';
+        final displayName = categoryDisplayNames[normKey]!;
+        final sampleTx = categorySampleTxs[normKey]!;
 
-        // Resolve Category ID from customCategories or standard category aliases
+        // Resolve canonical CategoryItem from AppState (supports active custom
+        // categories, deleted-category tombstones, and built-in categories).
+        final resolved = appState.resolveCategoryVisual(
+          displayName,
+          isExpense: true,
+          fallbackIcon: sampleTx.icon,
+          fallbackColor: sampleTx.categoryColor,
+        );
+
         String? catId;
         for (final c in appState.customCategories) {
-          if (c.name.trim().toLowerCase() == cat.trim().toLowerCase()) {
+          if (Budget.normalizeCategory(c.name) == normKey && c.isExpense) {
             catId = c.id;
             break;
-          }
-        }
-        if (catId == null) {
-          final l = cat.toLowerCase();
-          if (l.contains('food') || l.contains('drink')) {
-            catId = 'cat_food';
-          } else if (l.contains('transport') || l.contains('travel') || l.contains('car')) {
-            catId = 'cat_transport';
-          } else if (l.contains('shop')) {
-            catId = 'cat_shopping';
-          } else if (l.contains('bill') || l.contains('utilit')) {
-            catId = 'cat_bills';
-          } else if (l.contains('entertain') || l.contains('game')) {
-            catId = 'cat_ent';
-          } else if (l.contains('grocer')) {
-            catId = 'cat_groc';
-          } else if (l.contains('health') || l.contains('medic')) {
-            catId = 'cat_health';
-          } else {
-            catId = 'cat_others';
           }
         }
 
         categories.add(_CategoryBreakdown(
           categoryId: catId,
-          label: cat,
+          label: resolved.name.isNotEmpty ? resolved.name : displayName,
           amount: amount,
           ratio: ratio,
           percent: percent,
-          color: _colorForCategory(cat),
-          icon: _iconForCategory(cat),
+          color: resolved.color,
+          icon: resolved.icon,
         ));
       }
     }
 
     // Compute 6-Month Trend Data (with pagination)
-    final List<_MonthTrendData> sixMonthTrends = _generateSixMonthTrends(allTxs);
+    final List<_MonthTrendData> sixMonthTrends =
+        _generateSixMonthTrends(allTxs, currentNow);
 
     final monthLabel = _periodLabel;
 
@@ -513,7 +469,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // 1. Header (Title, Subtitle & Month Selector Pill)
-                _buildHeader(monthLabel),
+                _buildHeader(monthLabel, currentNow),
 
                 const SizedBox(height: 14),
 
@@ -556,6 +512,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                   trends: sixMonthTrends,
                   selectedDate: _selectedPeriod,
                   allTxs: allTxs,
+                  currentNow: currentNow,
                 ),
 
                 const SizedBox(height: 24),
@@ -568,7 +525,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
   }
 
   // ─── 1. Header Widget ───────────────────────────────────────────────────────
-  Widget _buildHeader(String monthLabel) {
+  Widget _buildHeader(String monthLabel, DateTime currentNow) {
+    final canGoNext = _canGoNextPeriodFor(currentNow);
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -604,7 +562,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
         // Pill-shaped Period Selector — tap to open calendar picker
         GestureDetector(
           key: const ValueKey('period_selector_pill'),
-          onTap: _showPeriodPicker,
+          onTap: () => _showPeriodPicker(currentNow),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
             decoration: BoxDecoration(
@@ -650,8 +608,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
                 _MonthArrowButton(
                   key: const ValueKey('pill_next_btn'),
                   icon: Icons.chevron_right_rounded,
-                  isEnabled: _canGoNextPeriod,
-                  onTap: _canGoNextPeriod ? _nextPeriod : null,
+                  isEnabled: canGoNext,
+                  onTap: canGoNext ? () => _nextPeriod(currentNow) : null,
                 ),
               ],
             ),
@@ -1370,6 +1328,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
     required List<_MonthTrendData> trends,
     required DateTime selectedDate,
     required List<Transaction> allTxs,
+    required DateTime currentNow,
   }) {
     // Find maximum income or expense to calibrate Y-axis
     double maxVal = 0.0;
@@ -1430,8 +1389,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
                   _MonthArrowButton(
                     key: const ValueKey('trend_prev_btn'),
                     icon: Icons.chevron_left_rounded,
-                    isEnabled: _canGoOlderTrend(allTxs),
-                    onTap: _canGoOlderTrend(allTxs) ? () => _olderTrend(allTxs) : null,
+                    isEnabled: _canGoOlderTrend(allTxs, currentNow),
+                    onTap: _canGoOlderTrend(allTxs, currentNow) ? () => _olderTrend(allTxs, currentNow) : null,
                   ),
                   Container(
                     key: const ValueKey('trend_range_chip'),
@@ -1480,8 +1439,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
               final velocity = details.primaryVelocity ?? 0.0;
               if (velocity < -150 || _chartDragDistance < -35) {
                 // swipe left → go older
-                if (_canGoOlderTrend(allTxs)) {
-                  _olderTrend(allTxs);
+                if (_canGoOlderTrend(allTxs, currentNow)) {
+                  _olderTrend(allTxs, currentNow);
                 }
               } else if (velocity > 150 || _chartDragDistance > 35) {
                 // swipe right → go newer
@@ -1845,10 +1804,12 @@ class _CalendarSelection {
 class _InsightCalendarDialog extends StatefulWidget {
   final DateTime initialDate;
   final _PeriodMode initialMode;
+  final DateTime currentNow;
 
   const _InsightCalendarDialog({
     required this.initialDate,
     required this.initialMode,
+    required this.currentNow,
   });
 
   @override
@@ -1878,7 +1839,7 @@ class _InsightCalendarDialogState extends State<_InsightCalendarDialog> {
   }
 
   bool get _canGoNext {
-    final now = DateTime.now();
+    final now = widget.currentNow;
     switch (_mode) {
       case _PeriodMode.day:
         return _viewYear < now.year || (_viewYear == now.year && _viewMonth < now.month);
@@ -1933,7 +1894,7 @@ class _InsightCalendarDialogState extends State<_InsightCalendarDialog> {
   }
 
   void _selectToday() {
-    final now = DateTime.now();
+    final now = widget.currentNow;
     Navigator.of(context).pop(
       _CalendarSelection(
         date: DateTime(now.year, now.month, now.day),
@@ -1944,7 +1905,7 @@ class _InsightCalendarDialogState extends State<_InsightCalendarDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
+    final now = widget.currentNow;
     return Dialog(
       backgroundColor: const Color(0xFF071928),
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
