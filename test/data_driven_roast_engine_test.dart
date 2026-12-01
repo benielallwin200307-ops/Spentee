@@ -180,7 +180,9 @@ void main() {
         referenceDate: today,
       );
 
-      expect(calc.todayExpense, 450.0);
+      // Same-day ₹1,200 refund offsets ₹450 expense -> ₹0 net today & month spend
+      expect(calc.todayExpense, 0.0);
+      expect(calc.thisMonthExpense, 0.0);
       expect(calc.totalRefunds, 1200.0);
     });
 

@@ -230,7 +230,7 @@ class RoastLibrary {
       category: 'Budget Overrun',
       situation: RoastCategory.budgetOverrun,
       mascotEmoji: '🏃',
-      text: "You sprinted past your {category} budget by {percentage}! That wasn't a limit, that was an Olympic speed bump to you! 🏃💨",
+      text: "You sprinted past your {category} budget by {over_percentage}! That wasn't a limit, that was an Olympic speed bump to you! 🏃💨",
     ),
     RoastItem(
       id: 'tmpl_bud_04',
@@ -654,7 +654,7 @@ class RoastLibrary {
             situation: RoastCategory.budgetOverspending,
             mascotEmoji: '🎯',
             intensity: RoastIntensity.friendly,
-            text: "Your {category} budget crossed its ₹{budget} target by {amount}. Let's gently steer it back next week! 🎯🌱",
+            text: "Your {category} budget crossed its {budget} target by {amount}. Let's gently steer it back next week! 🎯🌱",
           ),
           RoastItem(
             id: 'tpl_f_top',
@@ -663,7 +663,7 @@ class RoastLibrary {
             situation: RoastCategory.highSpendingCategories,
             mascotEmoji: '👑',
             intensity: RoastIntensity.friendly,
-            text: "{category} took {percentage}% of your spends ({amount}). A clear favorite in your book! 👑📊",
+            text: "{category} took {percentage} of your spends ({amount}). A clear favorite in your book! 👑📊",
           ),
         ]);
         break;
@@ -695,7 +695,7 @@ class RoastLibrary {
             situation: RoastCategory.budgetOverspending,
             mascotEmoji: '🛑',
             intensity: RoastIntensity.brutal,
-            text: "Your {category} budget of ₹{budget} was exceeded by {amount}! You didn't just cross the limit, you incinerated it! 🛑🔥",
+            text: "Your {category} budget of {budget} was exceeded by {amount}! You didn't just cross the limit, you incinerated it! 🛑🔥",
           ),
           RoastItem(
             id: 'tpl_b_top',
@@ -704,7 +704,7 @@ class RoastLibrary {
             situation: RoastCategory.highSpendingCategories,
             mascotEmoji: '🕳️',
             intensity: RoastIntensity.brutal,
-            text: "{category} swallowed {percentage}% of your expenses ({amount}). Your funds fell into a black hole! 🕳️🌪️",
+            text: "{category} swallowed {percentage} of your expenses ({amount}). Your funds fell into a black hole! 🕳️🌪️",
           ),
         ]);
         break;
@@ -736,7 +736,7 @@ class RoastLibrary {
             situation: RoastCategory.budgetOverspending,
             mascotEmoji: '🛑',
             intensity: RoastIntensity.savage,
-            text: "Your {category} budget had one job (₹{budget}). You blew past it by {amount}! 🛑🏖️",
+            text: "Your {category} budget had one job ({budget}). You blew past it by {amount}! 🛑🏖️",
           ),
           RoastItem(
             id: 'tpl_s_top',
@@ -745,7 +745,7 @@ class RoastLibrary {
             situation: RoastCategory.highSpendingCategories,
             mascotEmoji: '👑',
             intensity: RoastIntensity.savage,
-            text: "{category} took {percentage}% of your money ({amount}). You're basically running their company! 👑💸",
+            text: "{category} took {percentage} of your money ({amount}). You're basically running their company! 👑💸",
           ),
         ]);
         break;

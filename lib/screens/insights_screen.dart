@@ -5,6 +5,7 @@ import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../models/transaction.dart';
 import 'transactions_screen.dart';
+import '../services/financial_calculator.dart';
 import '../services/financial_intelligence_engine.dart';
 import 'chat_screen.dart';
 import 'category_breakdown_screen.dart';
@@ -20,6 +21,7 @@ class _CategoryBreakdown {
   final String percent;
   final Color color;
   final IconData icon;
+  final List<String>? aggregatedCategories;
 
   const _CategoryBreakdown({
     this.categoryId,
@@ -29,6 +31,7 @@ class _CategoryBreakdown {
     required this.percent,
     required this.color,
     required this.icon,
+    this.aggregatedCategories,
   });
 }
 
@@ -272,17 +275,6 @@ class _InsightsScreenState extends State<InsightsScreen> {
     }
   }
 
-  List<Transaction> _filterTxs(List<Transaction> allTxs) {
-    switch (_periodMode) {
-      case _PeriodMode.day:
-        return allTxs.where((tx) => !tx.isDeleted && tx.date.year == _selectedPeriod.year && tx.date.month == _selectedPeriod.month && tx.date.day == _selectedPeriod.day).toList();
-      case _PeriodMode.month:
-        return allTxs.where((tx) => !tx.isDeleted && tx.date.year == _selectedPeriod.year && tx.date.month == _selectedPeriod.month).toList();
-      case _PeriodMode.year:
-        return allTxs.where((tx) => !tx.isDeleted && tx.date.year == _selectedPeriod.year).toList();
-    }
-  }
-
   List<_MonthTrendData> _generateSixMonthTrends(List<Transaction> allTxs, DateTime now) {
     if (allTxs.isEmpty) {
       return [];
@@ -302,26 +294,40 @@ class _InsightsScreenState extends State<InsightsScreen> {
       // For accounts with less history, display only available months
       if (mDate.isBefore(earliestMonth)) continue;
 
-      final mTransactions = allTxs.where((tx) {
-        return !tx.isDeleted && tx.date.year == mDate.year && tx.date.month == mDate.month;
-      });
-      double mInc = 0.0;
-      double mExp = 0.0;
-      for (final tx in mTransactions) {
-        if (tx.type == TransactionType.income) {
-          mInc += tx.amount;
-        } else if (tx.type == TransactionType.expense) {
-          mExp += tx.amount;
-        }
-      }
+      final calc = FinancialCalculator.forMonth(allTxs, mDate.year, mDate.month);
       trends.add(_MonthTrendData(
         date: mDate,
         label: _monthNames[mDate.month - 1],
-        income: mInc,
-        expense: mExp,
+        income: calc.totalIncome,
+        expense: calc.totalExpense,
       ));
     }
     return trends;
+  }
+
+  FinancialCalculationResult _computePeriodResult(
+    List<Transaction> allTxs,
+    DateTime period,
+  ) {
+    switch (_periodMode) {
+      case _PeriodMode.day:
+        return FinancialCalculator.forDay(allTxs, period);
+      case _PeriodMode.month:
+        return FinancialCalculator.forMonth(allTxs, period.year, period.month);
+      case _PeriodMode.year:
+        return FinancialCalculator.forYear(allTxs, period.year);
+    }
+  }
+
+  String get _baselinePeriodLabel {
+    switch (_periodMode) {
+      case _PeriodMode.day:
+        return 'yesterday';
+      case _PeriodMode.month:
+        return 'last month';
+      case _PeriodMode.year:
+        return 'last year';
+    }
   }
 
   @override
@@ -330,28 +336,10 @@ class _InsightsScreenState extends State<InsightsScreen> {
     final currentNow = appState.currentDateTime;
     final allTxs = appState.transactions.where((tx) => !tx.isDeleted).toList();
 
-    // Filter transactions for the currently selected period based on mode
-    final List<Transaction> periodTxs = _filterTxs(allTxs);
-
-    // Calculate current period's income & expenses
-    double totalIncome = 0.0;
-    double totalSpent = 0.0;
-    final categoryTotals = <String, double>{};
-    final categoryDisplayNames = <String, String>{};
-    final categorySampleTxs = <String, Transaction>{};
-
-    for (final tx in periodTxs) {
-      if (tx.type == TransactionType.income) {
-        totalIncome += tx.amount;
-      } else if (tx.type == TransactionType.expense) {
-        totalSpent += tx.amount;
-        final rawCat = tx.category.trim().isEmpty ? 'Others' : tx.category.trim();
-        final normKey = Budget.normalizeCategory(rawCat);
-        categoryTotals[normKey] = (categoryTotals[normKey] ?? 0.0) + tx.amount;
-        categoryDisplayNames.putIfAbsent(normKey, () => rawCat);
-        categorySampleTxs.putIfAbsent(normKey, () => tx);
-      }
-    }
+    // Calculate current period's reconciled income & expenses via shared calculator
+    final currentCalc = _computePeriodResult(allTxs, _selectedPeriod);
+    final double totalIncome = currentCalc.totalIncome;
+    final double totalSpent = currentCalc.totalExpense;
 
     // Previous period comparison
     DateTime prevPeriod;
@@ -366,57 +354,36 @@ class _InsightsScreenState extends State<InsightsScreen> {
         prevPeriod = DateTime(_selectedPeriod.year - 1, 1, 1);
         break;
     }
-    final prevPeriodTxs = allTxs.where((tx) {
-      switch (_periodMode) {
-        case _PeriodMode.day:
-          return tx.date.year == prevPeriod.year && tx.date.month == prevPeriod.month && tx.date.day == prevPeriod.day;
-        case _PeriodMode.month:
-          return tx.date.year == prevPeriod.year && tx.date.month == prevPeriod.month;
-        case _PeriodMode.year:
-          return tx.date.year == prevPeriod.year;
-      }
-    }).toList();
+    final prevCalc = _computePeriodResult(allTxs, prevPeriod);
+    final incomeComparison = FinancialCalculator.comparePeriods(
+      current: totalIncome,
+      previous: prevCalc.totalIncome,
+    );
+    final spentComparison = FinancialCalculator.comparePeriods(
+      current: totalSpent,
+      previous: prevCalc.totalExpense,
+    );
 
-    double prevIncome = 0.0;
-    double prevSpent = 0.0;
-    for (final tx in prevPeriodTxs) {
-      if (tx.type == TransactionType.income) {
-        prevIncome += tx.amount;
-      } else if (tx.type == TransactionType.expense) {
-        prevSpent += tx.amount;
-      }
-    }
+    // Compute category breakdown list sorted descending, grouped cleanly (Top 6 + Others),
+    // with largest-remainder percentages so donut chart and legend reconcile to totalSpent and 100%.
+    final List<_CategoryBreakdown> rawCategories = [];
+    if (totalSpent > 0 && currentCalc.categoryExpenses.isNotEmpty) {
+      final sortedEntries = currentCalc.categoryExpenses.entries.toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
 
-    // Percentage change vs last month
-    int incomeChangePercent = 0;
-    if (prevIncome > 0) {
-      incomeChangePercent = (((totalIncome - prevIncome) / prevIncome) * 100).round();
-    }
-    int spentChangePercent = 0;
-    if (prevSpent > 0) {
-      spentChangePercent = (((totalSpent - prevSpent) / prevSpent) * 100).round();
-    }
+      for (final entry in sortedEntries) {
+        final rawCat = entry.key;
+        final normKey = Budget.normalizeCategory(rawCat);
+        final amount = entry.value;
+        final ratio = (amount / totalSpent).clamp(0.0, 1.0);
+        final sampleTx = currentCalc.categorySampleTxs[normKey];
 
-    // Compute category breakdown list sorted descending
-    final List<_CategoryBreakdown> categories = [];
-    if (totalSpent > 0) {
-      final sortedKeys = categoryTotals.keys.toList()
-        ..sort((a, b) => categoryTotals[b]!.compareTo(categoryTotals[a]!));
-
-      for (final normKey in sortedKeys) {
-        final amount = categoryTotals[normKey]!;
-        final ratio = amount / totalSpent;
-        final percent = '${(ratio * 100).round()}%';
-        final displayName = categoryDisplayNames[normKey]!;
-        final sampleTx = categorySampleTxs[normKey]!;
-
-        // Resolve canonical CategoryItem from AppState (supports active custom
-        // categories, deleted-category tombstones, and built-in categories).
         final resolved = appState.resolveCategoryVisual(
-          displayName,
+          rawCat,
           isExpense: true,
-          fallbackIcon: sampleTx.icon,
-          fallbackColor: sampleTx.categoryColor,
+          fallbackIcon: sampleTx?.icon ?? Transaction.iconForCategory(rawCat),
+          fallbackColor:
+              sampleTx?.categoryColor ?? Transaction.colorForCategory(rawCat),
         );
 
         String? catId;
@@ -427,17 +394,60 @@ class _InsightsScreenState extends State<InsightsScreen> {
           }
         }
 
-        categories.add(_CategoryBreakdown(
+        rawCategories.add(_CategoryBreakdown(
           categoryId: catId,
-          label: resolved.name.isNotEmpty ? resolved.name : displayName,
+          label: resolved.name.isNotEmpty ? resolved.name : rawCat,
           amount: amount,
           ratio: ratio,
-          percent: percent,
+          percent: '0%',
           color: resolved.color,
           icon: resolved.icon,
         ));
       }
     }
+
+    final List<_CategoryBreakdown> displayInput = [];
+    if (rawCategories.length > 6) {
+      final topSix = rawCategories.take(6).toList();
+      final tail = rawCategories.skip(6).toList();
+      final othersAmt = tail.fold<double>(0.0, (s, c) => s + c.amount);
+      final othersRatio =
+          totalSpent > 0 ? (othersAmt / totalSpent).clamp(0.0, 1.0) : 0.0;
+      final hasOthersInTopSix = topSix
+          .any((c) => Budget.normalizeCategory(c.label) == 'others');
+      final othersLabel = hasOthersInTopSix ? 'Other Categories' : 'Others';
+
+      displayInput.addAll(topSix);
+      displayInput.add(_CategoryBreakdown(
+        categoryId: null,
+        label: othersLabel,
+        amount: othersAmt,
+        ratio: othersRatio,
+        percent: '0%',
+        color: Transaction.colorForCategory('Others'),
+        icon: Icons.more_horiz_rounded,
+        aggregatedCategories: tail.map((c) => c.label).toList(),
+      ));
+    } else {
+      displayInput.addAll(rawCategories);
+    }
+
+    final wholePercents = FinancialCalculator.allocateWholePercentages(
+      displayInput.map((c) => c.amount).toList(),
+    );
+    final List<_CategoryBreakdown> categories = [
+      for (int i = 0; i < displayInput.length; i++)
+        _CategoryBreakdown(
+          categoryId: displayInput[i].categoryId,
+          label: displayInput[i].label,
+          amount: displayInput[i].amount,
+          ratio: displayInput[i].ratio,
+          percent: '${wholePercents[i]}%',
+          color: displayInput[i].color,
+          icon: displayInput[i].icon,
+          aggregatedCategories: displayInput[i].aggregatedCategories,
+        ),
+    ];
 
     // Compute 6-Month Trend Data (with pagination)
     final List<_MonthTrendData> sixMonthTrends =
@@ -477,10 +487,9 @@ class _InsightsScreenState extends State<InsightsScreen> {
                 _buildSummaryCards(
                   totalIncome: totalIncome,
                   totalSpent: totalSpent,
-                  incomeChangePercent: incomeChangePercent,
-                  spentChangePercent: spentChangePercent,
-                  hasPrevIncome: prevIncome > 0,
-                  hasPrevSpent: prevSpent > 0,
+                  incomeComparison: incomeComparison,
+                  spentComparison: spentComparison,
+                  baselineLabel: _baselinePeriodLabel,
                 ),
 
                 const SizedBox(height: 14),
@@ -623,20 +632,25 @@ class _InsightsScreenState extends State<InsightsScreen> {
   Widget _buildSummaryCards({
     required double totalIncome,
     required double totalSpent,
-    required int incomeChangePercent,
-    required int spentChangePercent,
-    required bool hasPrevIncome,
-    required bool hasPrevSpent,
+    required PeriodComparison incomeComparison,
+    required PeriodComparison spentComparison,
+    required String baselineLabel,
   }) {
-    final incomeSign = incomeChangePercent >= 0 ? '+' : '';
-    final incomeTrendText = hasPrevIncome
-        ? '$incomeSign$incomeChangePercent% from last month'
-        : '+0% from last month';
+    final incomeTrendText = FinancialCalculator.formatPeriodTrendText(
+      comparison: incomeComparison,
+      baselineLabel: baselineLabel,
+      zeroBothText: '0% from $baselineLabel',
+      newActivityText: 'New income (₹0 $baselineLabel)',
+    );
 
-    final spentSign = spentChangePercent >= 0 ? '+' : '';
-    final spentTrendText = hasPrevSpent
-        ? '$spentSign$spentChangePercent% from last month'
-        : (totalSpent > 0 ? '+0% from last month' : 'No spends recorded');
+    final spentTrendText = FinancialCalculator.formatPeriodTrendText(
+      comparison: spentComparison,
+      baselineLabel: baselineLabel,
+      zeroBothText: 'No spends recorded',
+      newActivityText: 'New spending (₹0 $baselineLabel)',
+    );
+    final isSpentTrendingUp = spentComparison.isNewActivity ||
+        (spentComparison.roundedPercent ?? 0) > 0;
 
     return Row(
       children: [
@@ -840,9 +854,9 @@ class _InsightsScreenState extends State<InsightsScreen> {
                 Row(
                   children: [
                     Icon(
-                      spentChangePercent <= 0
-                          ? Icons.trending_down_rounded
-                          : Icons.trending_up_rounded,
+                      isSpentTrendingUp
+                          ? Icons.trending_up_rounded
+                          : Icons.trending_down_rounded,
                       color: AppTheme.accentPink,
                       size: 14,
                     ),
@@ -1022,10 +1036,10 @@ class _InsightsScreenState extends State<InsightsScreen> {
 
                 const SizedBox(width: 16),
 
-                // Category Items on Right
+                // Category Items on Right (matches donut slices 1-to-1: Top 6 + Others)
                 Expanded(
                   child: Column(
-                    children: categories.take(6).map((cat) {
+                    children: categories.map((cat) {
                       return GestureDetector(
                         key: ValueKey('category_breakdown_item_${cat.label}'),
                         behavior: HitTestBehavior.opaque,
@@ -1039,6 +1053,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                                 categoryIcon: cat.icon,
                                 selectedPeriod: _selectedPeriod,
                                 periodMode: _periodMode,
+                                aggregatedCategories: cat.aggregatedCategories,
                               ),
                             ),
                           );

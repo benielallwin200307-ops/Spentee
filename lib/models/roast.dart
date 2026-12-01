@@ -73,12 +73,26 @@ class RoastItem {
     this.intensity = RoastIntensity.savage,
   });
 
+  static final RegExp _placeholderPattern = RegExp(r'\{[a-zA-Z_]+\}');
+
+  /// Returns true when every placeholder token in this template is present in [placeholders].
+  bool hasAllPlaceholdersFor(Map<String, String> placeholders) {
+    for (final match in _placeholderPattern.allMatches(text)) {
+      final rawToken = match.group(0)!;
+      final key = rawToken.substring(1, rawToken.length - 1);
+      if (!placeholders.containsKey(key)) return false;
+    }
+    return true;
+  }
+
   /// Returns a new RoastItem with placeholders like {amount}, {category}, {period}, {percentage}, {budget_remaining} replaced.
   RoastItem populate(Map<String, String> placeholders) {
     String formatted = text;
     placeholders.forEach((key, val) {
       formatted = formatted.replaceAll('{$key}', val);
     });
+    // Defensively prevent accidental double symbol artifacts like '48%%' or '₹₹5,000'.
+    formatted = formatted.replaceAll('%%', '%').replaceAll('₹₹', '₹');
     return copyWith(text: formatted);
   }
 

@@ -153,9 +153,14 @@ void main() {
       expect(plan.containsKey('status'), isTrue);
 
       expect(plan['total'], '₹800');
-      expect((plan['needs'] as Map)['amount'], '₹800');
-      expect((plan['wants'] as Map)['amount'], '₹800');
-      expect((plan['savings'] as Map)['amount'], '₹800');
+      expect((plan['needs'] as Map)['amount'], '₹400');
+      expect((plan['wants'] as Map)['amount'], '₹240');
+      expect((plan['savings'] as Map)['amount'], '₹160');
+
+      final pctSum = ((plan['needs'] as Map)['percent'] as num).toDouble() +
+          ((plan['wants'] as Map)['percent'] as num).toDouble() +
+          ((plan['savings'] as Map)['percent'] as num).toDouble();
+      expect(pctSum, closeTo(1.0, 0.0001));
 
       // Crucial requirement: recommendations must not claim savings are achieved
       expect(res.text, contains('proposed budget reduction targets, not realized savings'));

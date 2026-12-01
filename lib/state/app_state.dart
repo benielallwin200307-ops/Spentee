@@ -12,6 +12,7 @@ import '../services/auth_service.dart';
 import '../services/ai_chat_service.dart';
 import '../services/roast_engine.dart';
 import '../services/roast_library.dart';
+import '../services/financial_calculator.dart';
 import '../services/sync_service.dart';
 import '../services/notification_service.dart';
 // ignore_for_file: depend_on_referenced_packages
@@ -1650,82 +1651,46 @@ class AppState extends ChangeNotifier {
   }
 
 
-  /// Calculate today's spending total (excluding internal transfers).
+  /// Calculate today's spending total (reconciled via shared FinancialCalculator).
   double get todaySpending {
-    final now = _nowProvider();
-    double total = 0.0;
-    for (final tx in _transactions) {
-      if (!tx.isDeleted &&
-          tx.type == TransactionType.expense &&
-          tx.date.year == now.year &&
-          tx.date.month == now.month &&
-          tx.date.day == now.day) {
-        total += tx.amount;
-      }
-    }
-    return total;
+    return FinancialCalculator.forDay(_transactions, _nowProvider())
+        .totalExpense;
   }
 
-  /// Calculate ordinary expenses strictly within a given calendar month.
+  /// Calculate net consumption expenses strictly within a given calendar month.
   double monthExpenseFor(int year, int month) {
-    double total = 0.0;
-    for (final tx in _transactions) {
-      if (!tx.isDeleted &&
-          tx.type == TransactionType.expense &&
-          tx.date.year == year &&
-          tx.date.month == month) {
-        total += tx.amount;
-      }
-    }
-    return total;
+    return FinancialCalculator.forMonth(_transactions, year, month)
+        .totalExpense;
   }
 
-  /// Calculate current month's ordinary expenses (strictly excluding internal transfers).
+  /// Calculate current month's net consumption expenses.
   double get monthExpense {
     final now = _nowProvider();
     return monthExpenseFor(now.year, now.month);
   }
 
-  /// Calculate total ordinary expenses (strictly excluding internal transfers).
+  /// Calculate total lifetime net consumption expenses.
   double get totalExpense {
-    double total = 0.0;
-    for (final tx in _transactions) {
-      if (!tx.isDeleted && tx.type == TransactionType.expense) {
-        total += tx.amount;
-      }
-    }
-    return total;
+    return FinancialCalculator.compute(transactions: _transactions)
+        .totalExpense;
   }
 
   /// Calculate earned income strictly within a given calendar month.
   double monthIncomeFor(int year, int month) {
-    double total = 0.0;
-    for (final tx in _transactions) {
-      if (!tx.isDeleted &&
-          tx.type == TransactionType.income &&
-          tx.date.year == year &&
-          tx.date.month == month) {
-        total += tx.amount;
-      }
-    }
-    return total;
+    return FinancialCalculator.forMonth(_transactions, year, month)
+        .totalIncome;
   }
 
-  /// Calculate current month's earned income (strictly excluding internal transfers).
+  /// Calculate current month's earned income (strictly excluding transfers, loans & refunds).
   double get monthIncome {
     final now = _nowProvider();
     return monthIncomeFor(now.year, now.month);
   }
 
-  /// Calculate total earned income (strictly excluding internal transfers).
+  /// Calculate total earned income (strictly excluding transfers, loans & refunds).
   double get totalIncome {
-    double total = 0.0;
-    for (final tx in _transactions) {
-      if (!tx.isDeleted && tx.type == TransactionType.income) {
-        total += tx.amount;
-      }
-    }
-    return total;
+    return FinancialCalculator.compute(transactions: _transactions)
+        .totalIncome;
   }
 
   /// Calculate current month's investment contributions.

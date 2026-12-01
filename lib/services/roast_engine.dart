@@ -3,6 +3,7 @@ import '../models/budget.dart';
 import '../models/roast.dart';
 import '../models/savings_goal.dart';
 import '../models/transaction.dart';
+import 'financial_calculator.dart';
 import 'roast_library.dart';
 
 /// Computed financial intelligence metrics used to power personalized, rule-based roasts.
@@ -33,7 +34,10 @@ class RoastCalculationData {
 
   final Budget? overrunBudget;
   final double overrunRatio;
+  final double overrunExcessRatio;
   final double overrunAmount;
+
+  double get overrunExcessPercent => overrunExcessRatio * 100.0;
 
   final Budget? nearLimitBudget;
   final double nearLimitRatio;
@@ -69,6 +73,7 @@ class RoastCalculationData {
     required this.largestImpulseAmount,
     this.overrunBudget,
     this.overrunRatio = 0.0,
+    this.overrunExcessRatio = 0.0,
     this.overrunAmount = 0.0,
     this.nearLimitBudget,
     this.nearLimitRatio = 0.0,
@@ -94,67 +99,23 @@ class RoastCalculationData {
   }
 
   /// Identifies transfer transactions that must NOT be counted as expenses or income.
-  static bool isTransfer(Transaction tx) {
-    if (tx.type == TransactionType.transfer) return true;
-    final cat = tx.category.toLowerCase().trim();
-    final title = tx.title.toLowerCase().trim();
-    final note = tx.note.toLowerCase().trim();
-    return cat.contains('transfer') ||
-        cat == 'sent to friend' ||
-        cat == 'savings vault' ||
-        cat == 'vault' ||
-        title.contains('transfer') ||
-        title.contains('vault deposit') ||
-        note.contains('transfer') ||
-        note.contains('vault deposit');
-  }
+  static bool isTransfer(Transaction tx) => FinancialCalculator.isTransfer(tx);
 
   /// Checks if a transaction is a refund or reimbursement.
-  static bool isRefund(Transaction tx) {
-    final note = tx.note.toLowerCase();
-    final title = tx.title.toLowerCase();
-    final cat = tx.category.toLowerCase();
-    return note.contains('refund') ||
-        note.contains('reimbursement') ||
-        note.contains('cashback') ||
-        title.contains('refund') ||
-        title.contains('cashback') ||
-        cat.contains('refund');
-  }
+  static bool isRefund(Transaction tx) => FinancialCalculator.isRefund(tx);
 
   /// Checks if a transaction is money lent out (an asset, not a consumption expense).
-  static bool isMoneyLent(Transaction tx) {
-    final note = tx.note.toLowerCase();
-    final title = tx.title.toLowerCase();
-    return note.contains('lent') ||
-        note.contains('loan given') ||
-        note.contains('lend') ||
-        title.contains('lent to') ||
-        title.contains('loan to');
-  }
+  static bool isMoneyLent(Transaction tx) => FinancialCalculator.isMoneyLent(tx);
 
   /// Checks if a transaction is money borrowed (a liability, not earned income).
-  static bool isMoneyBorrowed(Transaction tx) {
-    final note = tx.note.toLowerCase();
-    final title = tx.title.toLowerCase();
-    return note.contains('borrowed') ||
-        note.contains('loan taken') ||
-        title.contains('borrowed from') ||
-        title.contains('loan from');
-  }
+  static bool isMoneyBorrowed(Transaction tx) =>
+      FinancialCalculator.isMoneyBorrowed(tx);
 
   /// Checks if an entry is a repayment for lent/borrowed money.
-  static bool isRepayment(Transaction tx) {
-    final note = tx.note.toLowerCase();
-    final title = tx.title.toLowerCase();
-    return note.contains('repaid') ||
-        note.contains('repayment') ||
-        note.contains('returned money') ||
-        title.contains('repayment') ||
-        title.contains('returned money');
-  }
+  static bool isRepayment(Transaction tx) => FinancialCalculator.isRepayment(tx);
 
-  /// Deterministically computes all financial situation metrics from transactions.
+  /// Deterministically computes all financial situation metrics from transactions
+  /// using the shared [FinancialCalculator] rules.
   static RoastCalculationData compute({
     required List<Transaction> transactions,
     List<Budget> budgets = const [],
@@ -168,92 +129,62 @@ class RoastCalculationData {
     final prevYear = currentMonth == 1 ? currentYear - 1 : currentYear;
 
     final todayStart = DateTime(now.year, now.month, now.day);
+    final todayEnd = DateTime(now.year, now.month, now.day, 23, 59, 59, 999);
     final thisWeekStart = todayStart.subtract(const Duration(days: 6));
     final prevWeekStart = todayStart.subtract(const Duration(days: 13));
+    final prevWeekEnd =
+        thisWeekStart.subtract(const Duration(milliseconds: 1));
 
-    double todayExpense = 0.0;
-    double thisWeekExpense = 0.0;
-    double prevWeekExpense = 0.0;
-    double thisMonthExpense = 0.0;
-    double prevMonthExpense = 0.0;
-    double thisMonthIncome = 0.0;
-    double totalRefunds = 0.0;
+    final todayCalc = FinancialCalculator.forDay(transactions, now);
+    final thisWeekCalc = FinancialCalculator.compute(
+      transactions: transactions,
+      startDate: thisWeekStart,
+      endDate: todayEnd,
+    );
+    final prevWeekCalc = FinancialCalculator.compute(
+      transactions: transactions,
+      startDate: prevWeekStart,
+      endDate: prevWeekEnd,
+    );
+    final thisMonthCalc =
+        FinancialCalculator.forMonth(transactions, currentYear, currentMonth);
+    final prevMonthCalc =
+        FinancialCalculator.forMonth(transactions, prevYear, prevMonth);
+    final allCalc = FinancialCalculator.compute(transactions: transactions);
 
-    final Map<String, double> categorySumsMonth = {};
-    final Map<String, double> categorySumsWeek = {};
-    final Map<String, double> categorySumsToday = {};
+    final double todayExpense = todayCalc.totalExpense;
+    final double thisWeekExpense = thisWeekCalc.totalExpense;
+    final double prevWeekExpense = prevWeekCalc.totalExpense;
+    final double thisMonthExpense = thisMonthCalc.totalExpense;
+    final double prevMonthExpense = prevMonthCalc.totalExpense;
+    final double thisMonthIncome = thisMonthCalc.totalIncome;
+    final double totalRefunds = thisMonthCalc.totalRefunds;
+
+    final categorySumsMonth =
+        Map<String, double>.from(thisMonthCalc.categoryExpenses);
+    final categorySumsWeek =
+        Map<String, double>.from(thisWeekCalc.categoryExpenses);
+    final categorySumsToday =
+        Map<String, double>.from(todayCalc.categoryExpenses);
 
     int smallPurchasesCount = 0;
     double smallPurchasesAmount = 0.0;
     double largestImpulse = 0.0;
-    int validExpenseCount = 0;
 
     for (final tx in transactions) {
-      // 1. Strictly exclude transfers
-      if (isTransfer(tx)) continue;
-
-      // 2. Exclude money lent/borrowed/repayments from consumption
-      if (isMoneyLent(tx) || isMoneyBorrowed(tx) || isRepayment(tx)) continue;
-
-      // 3. Track refunds
-      if (isRefund(tx)) {
-        totalRefunds += tx.amount;
-        continue;
-      }
-
-      // 4. Track income
-      if (tx.type == TransactionType.income) {
-        if (tx.date.year == currentYear && tx.date.month == currentMonth) {
-          thisMonthIncome += tx.amount;
+      if (!FinancialCalculator.isConsumptionExpense(tx)) continue;
+      if (tx.date.year == currentYear && tx.date.month == currentMonth) {
+        if (tx.amount <= 150) {
+          smallPurchasesCount++;
+          smallPurchasesAmount += tx.amount;
         }
-        continue;
-      }
-
-      // 5. Consumption Expenses
-      if (tx.type == TransactionType.expense) {
-        validExpenseCount++;
-        final cat = tx.category.trim().isEmpty ? 'General' : tx.category.trim();
-
-        // Today
-        if (tx.date.year == now.year &&
-            tx.date.month == now.month &&
-            tx.date.day == now.day) {
-          todayExpense += tx.amount;
-          categorySumsToday[cat] = (categorySumsToday[cat] ?? 0.0) + tx.amount;
-        }
-
-        // This week (last 7 days inclusive)
-        if (!tx.date.isBefore(thisWeekStart)) {
-          thisWeekExpense += tx.amount;
-          categorySumsWeek[cat] = (categorySumsWeek[cat] ?? 0.0) + tx.amount;
-        } else if (!tx.date.isBefore(prevWeekStart) && tx.date.isBefore(thisWeekStart)) {
-          prevWeekExpense += tx.amount;
-        }
-
-        // This month (calendar month)
-        if (tx.date.year == currentYear && tx.date.month == currentMonth) {
-          thisMonthExpense += tx.amount;
-          categorySumsMonth[cat] = (categorySumsMonth[cat] ?? 0.0) + tx.amount;
-
-          if (tx.amount <= 150) {
-            smallPurchasesCount++;
-            smallPurchasesAmount += tx.amount;
-          }
-          if (tx.amount >= 2500 && tx.amount > largestImpulse) {
-            largestImpulse = tx.amount;
-          }
-        }
-        // Prev month
-        else if (tx.date.year == prevYear && tx.date.month == prevMonth) {
-          prevMonthExpense += tx.amount;
+        if (tx.amount >= 2500 && tx.amount > largestImpulse) {
+          largestImpulse = tx.amount;
         }
       }
     }
 
-    // Net refunds against month expenses if any
-    thisMonthExpense = max(0.0, thisMonthExpense - totalRefunds);
-
-    // Compute top category in month
+    // Compute top category in month (ratio safely clamped to 0..1)
     String topCatMonth = '';
     double topCatMonthAmt = 0.0;
     categorySumsMonth.forEach((cat, amt) {
@@ -262,10 +193,11 @@ class RoastCalculationData {
         topCatMonth = cat;
       }
     });
-    final topCatMonthRatio =
-        thisMonthExpense > 0 ? (topCatMonthAmt / thisMonthExpense) : 0.0;
+    final topCatMonthRatio = thisMonthExpense > 0
+        ? (topCatMonthAmt / thisMonthExpense).clamp(0.0, 1.0)
+        : 0.0;
 
-    // Compute top category in week
+    // Compute top category in week (ratio safely clamped to 0..1)
     String topCatWeek = '';
     double topCatWeekAmt = 0.0;
     categorySumsWeek.forEach((cat, amt) {
@@ -274,8 +206,9 @@ class RoastCalculationData {
         topCatWeek = cat;
       }
     });
-    final topCatWeekRatio =
-        thisWeekExpense > 0 ? (topCatWeekAmt / thisWeekExpense) : 0.0;
+    final topCatWeekRatio = thisWeekExpense > 0
+        ? (topCatWeekAmt / thisWeekExpense).clamp(0.0, 1.0)
+        : 0.0;
 
     // Budget evaluation strictly scoped to the active calendar month & year
     final activeBudgets = budgets
@@ -286,6 +219,7 @@ class RoastCalculationData {
     Budget? worstOverrunBudget;
     double worstOverrunAmount = 0.0;
     double worstOverrunRatio = 0.0;
+    double worstOverrunExcessRatio = 0.0;
 
     Budget? worstNearLimitBudget;
     double worstNearLimitRatio = 0.0;
@@ -304,6 +238,7 @@ class RoastCalculationData {
           if (diff > worstOverrunAmount) {
             worstOverrunAmount = diff;
             worstOverrunRatio = ratio;
+            worstOverrunExcessRatio = diff / b.limitAmount;
             worstOverrunBudget = b;
           }
         } else if (ratio >= 0.8) {
@@ -348,6 +283,7 @@ class RoastCalculationData {
       largestImpulseAmount: largestImpulse,
       overrunBudget: worstOverrunBudget,
       overrunRatio: worstOverrunRatio,
+      overrunExcessRatio: worstOverrunExcessRatio,
       overrunAmount: worstOverrunAmount,
       nearLimitBudget: worstNearLimitBudget,
       nearLimitRatio: worstNearLimitRatio,
@@ -356,8 +292,8 @@ class RoastCalculationData {
       hasBudgets: activeBudgets.isNotEmpty,
       allBudgetsRespected: activeBudgets.isNotEmpty && !hasBudgetOverrun,
       hasGoalReached: goalReached,
-      totalTransactionCount: transactions.length,
-      validExpenseCount: validExpenseCount,
+      totalTransactionCount: allCalc.activeTransactionCount,
+      validExpenseCount: allCalc.validExpenseCount,
     );
   }
 }
@@ -476,11 +412,13 @@ class DynamicRoastEngine {
 
     // ── Priority 1: Budget Overrun & Warnings ──────────────────────────────
     if (calc.overrunBudget != null) {
+      final excessPct = max(1, calc.overrunExcessPercent.round());
       final placeholders = {
         'category': calc.overrunBudget!.category,
         'amount': fmt(calc.overrunAmount),
         'budget': fmt(calc.overrunBudget!.limitAmount),
         'percentage': '${(calc.overrunRatio * 100).round()}%',
+        'over_percentage': '$excessPct%',
         'budget_remaining': fmt(0.0),
         'period': 'this month',
       };
@@ -681,7 +619,7 @@ class DynamicRoastEngine {
     }
 
     // ── Priority 4: Cash Flow, Deficit Spending & Savings Habits ─────────────
-    if (calc.prevWeekExpense > 0 && calc.thisWeekExpense > 0 && calc.thisWeekExpense < calc.prevWeekExpense) {
+    if (calc.prevWeekExpense > 0 && calc.thisWeekExpense < calc.prevWeekExpense) {
       final diff = calc.prevWeekExpense - calc.thisWeekExpense;
       final pct = ((diff / calc.prevWeekExpense) * 100).round();
       situationContexts.add(MapEntry(
@@ -692,7 +630,7 @@ class DynamicRoastEngine {
           'period': 'this week',
         },
       ));
-    } else if (calc.prevMonthExpense > 0 && calc.thisMonthExpense > 0 && calc.thisMonthExpense < calc.prevMonthExpense) {
+    } else if (calc.prevMonthExpense > 0 && calc.thisMonthExpense < calc.prevMonthExpense) {
       final diff = calc.prevMonthExpense - calc.thisMonthExpense;
       final pct = ((diff / calc.prevMonthExpense) * 100).round();
       situationContexts.add(MapEntry(
@@ -706,11 +644,13 @@ class DynamicRoastEngine {
     }
 
     if (calc.todayExpense == 0.0 && calc.thisMonthExpense > 0) {
+      final frugalPlaceholders = <String, String>{
+        'period': 'today',
+        if (calc.hasBudgets) 'budget_remaining': fmt(calc.totalBudgetRemaining),
+      };
       situationContexts.add(MapEntry(
         RoastCategory.disciplinedFrugal,
-        {
-          'period': 'today',
-        },
+        frugalPlaceholders,
       ));
     }
 
@@ -780,17 +720,20 @@ class DynamicRoastEngine {
       final sit = entry.key;
       final placeholders = entry.value;
 
-      // 1. Data-driven templates first
+      // 1. Data-driven templates first (only when all placeholders resolve cleanly)
       final matchingTemplates = templates.where((t) => t.situation == sit).toList();
       for (final tmpl in matchingTemplates) {
-        if (!candidates.any((c) => c.id == tmpl.id)) {
+        if (tmpl.hasAllPlaceholdersFor(placeholders) &&
+            !candidates.any((c) => c.id == tmpl.id)) {
           candidates.add(tmpl.populate(placeholders));
         }
       }
 
       // 2. Static hand-crafted localized roasts
       for (final r in langStaticRoasts) {
-        if (r.situation == sit && !candidates.any((c) => c.id == r.id)) {
+        if (r.situation == sit &&
+            r.hasAllPlaceholdersFor(placeholders) &&
+            !candidates.any((c) => c.id == r.id)) {
           candidates.add(r.populate(placeholders));
         }
       }

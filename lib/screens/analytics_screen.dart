@@ -4,6 +4,7 @@ import '../widgets/common_widgets.dart';
 import '../state/app_state.dart';
 import '../models/budget.dart';
 import '../models/transaction.dart';
+import '../services/financial_calculator.dart';
 
 class _CategoryStat {
   final String title;
@@ -67,41 +68,86 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         (targetYear == now.year && targetMonth < now.month);
     final canGoPrev = targetYear > 2020 || targetMonth > 1;
 
-    // Filter genuine expense transactions for the selected month
-    final monthExpenses = appState.transactions.where((t) {
-      if (t.isDeleted || t.type != TransactionType.expense) return false;
-      return t.date.year == targetYear && t.date.month == targetMonth;
+    // Compute period window & baseline window using shared FinancialCalculator
+    DateTime curStart;
+    DateTime curEnd;
+    DateTime prevStart;
+    DateTime prevEnd;
+    String baselineLabel;
+
+    switch (_selectedFilter) {
+      case 0: // Daily
+        curStart = DateTime(now.year, now.month, now.day, 0, 0, 0);
+        curEnd = DateTime(now.year, now.month, now.day, 23, 59, 59, 999);
+        final yest = now.subtract(const Duration(days: 1));
+        prevStart = DateTime(yest.year, yest.month, yest.day, 0, 0, 0);
+        prevEnd = DateTime(yest.year, yest.month, yest.day, 23, 59, 59, 999);
+        baselineLabel = 'yesterday';
+        break;
+      case 1: // Weekly (last 7 days)
+        final todayStart = DateTime(now.year, now.month, now.day, 0, 0, 0);
+        curStart = todayStart.subtract(const Duration(days: 6));
+        curEnd = DateTime(now.year, now.month, now.day, 23, 59, 59, 999);
+        prevStart = curStart.subtract(const Duration(days: 7));
+        prevEnd = curStart.subtract(const Duration(milliseconds: 1));
+        baselineLabel = 'last week';
+        break;
+      case 3: // Yearly
+        curStart = DateTime(targetYear, 1, 1, 0, 0, 0);
+        curEnd = DateTime(targetYear, 12, 31, 23, 59, 59, 999);
+        prevStart = DateTime(targetYear - 1, 1, 1, 0, 0, 0);
+        prevEnd = DateTime(targetYear - 1, 12, 31, 23, 59, 59, 999);
+        baselineLabel = 'last year';
+        break;
+      case 2: // Monthly
+      default:
+        curStart = DateTime(targetYear, targetMonth, 1, 0, 0, 0);
+        curEnd = DateTime(targetYear, targetMonth + 1, 0, 23, 59, 59, 999);
+        final prevMonth = targetMonth == 1 ? 12 : targetMonth - 1;
+        final prevYear = targetMonth == 1 ? targetYear - 1 : targetYear;
+        prevStart = DateTime(prevYear, prevMonth, 1, 0, 0, 0);
+        prevEnd = DateTime(prevYear, prevMonth + 1, 0, 23, 59, 59, 999);
+        baselineLabel = 'last month';
+        break;
+    }
+
+    final curCalc = FinancialCalculator.compute(
+      transactions: appState.transactions,
+      startDate: curStart,
+      endDate: curEnd,
+    );
+    final prevCalc = FinancialCalculator.compute(
+      transactions: appState.transactions,
+      startDate: prevStart,
+      endDate: prevEnd,
+    );
+
+    final double totalSpending = curCalc.totalExpense;
+    final double prevSpending = prevCalc.totalExpense;
+
+    final spendingComparison = FinancialCalculator.comparePeriods(
+      current: totalSpending,
+      previous: prevSpending,
+    );
+    final bool isSpendingDown = !spendingComparison.isNewActivity &&
+        (spendingComparison.roundedPercent ?? 0) <= 0;
+    final String trendText = FinancialCalculator.formatPeriodTrendText(
+      comparison: spendingComparison,
+      baselineLabel: baselineLabel,
+      zeroBothText: '0% vs $baselineLabel',
+      newActivityText: 'New spending (₹0 $baselineLabel)',
+      prefix: 'vs',
+    );
+
+    // Consumption expenses inside active window for weekly bar chart buckets
+    final periodExpenses = appState.transactions.where((t) {
+      if (!FinancialCalculator.isConsumptionExpense(t)) return false;
+      return !t.date.isBefore(curStart) && !t.date.isAfter(curEnd);
     }).toList();
-
-    // Previous month for trend comparison
-    final prevMonth = targetMonth == 1 ? 12 : targetMonth - 1;
-    final prevYear = targetMonth == 1 ? targetYear - 1 : targetYear;
-    final prevExpenses = appState.transactions.where((t) {
-      if (t.isDeleted || t.type != TransactionType.expense) return false;
-      return t.date.year == prevYear && t.date.month == prevMonth;
-    }).toList();
-
-    double totalSpending = 0.0;
-    for (final t in monthExpenses) {
-      totalSpending += t.amount;
-    }
-
-    double prevSpending = 0.0;
-    for (final t in prevExpenses) {
-      prevSpending += t.amount;
-    }
-
-    int trendPercent = 0;
-    bool isSpendingDown = true;
-    if (prevSpending > 0) {
-      final delta = totalSpending - prevSpending;
-      trendPercent = ((delta / prevSpending) * 100).abs().round();
-      isSpendingDown = delta <= 0;
-    }
 
     // Weekly breakdown for bar chart
     final List<double> weeklyValues = [0.0, 0.0, 0.0, 0.0];
-    for (final t in monthExpenses) {
+    for (final t in periodExpenses) {
       final day = t.date.day;
       if (day <= 7) {
         weeklyValues[0] += t.amount;
@@ -114,31 +160,31 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       }
     }
 
-    // Category breakdown (case-insensitive normalization with live custom category visual resolution)
-    final Map<String, double> categoryTotals = {};
-    final Map<String, String> categoryDisplayNames = {};
-    final Map<String, Transaction> categorySampleTx = {};
-    for (final t in monthExpenses) {
-      final rawCat = t.category.trim().isEmpty ? 'General' : t.category.trim();
-      final normKey = Budget.normalizeCategory(rawCat);
-      categoryTotals[normKey] = (categoryTotals[normKey] ?? 0.0) + t.amount;
-      categoryDisplayNames.putIfAbsent(normKey, () => rawCat);
-      categorySampleTx.putIfAbsent(normKey, () => t);
-    }
+    // Category breakdown reconciled via shared calculator + largest-remainder percentages
+    final sortedCategories = curCalc.categoryExpenses.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final wholePercents = FinancialCalculator.allocateWholePercentages(
+      sortedCategories.map((e) => e.value).toList(),
+    );
 
     final List<_CategoryStat> categoryStats = [];
-    categoryTotals.forEach((normKey, amt) {
-      final sample = categorySampleTx[normKey]!;
-      final displayName = categoryDisplayNames[normKey]!;
+    for (int i = 0; i < sortedCategories.length; i++) {
+      final entry = sortedCategories[i];
+      final rawName = entry.key;
+      final amt = entry.value;
+      final normKey = Budget.normalizeCategory(rawName);
+      final sample = curCalc.categorySampleTxs[normKey];
       final resolved = appState.resolveCategoryVisual(
-        displayName,
+        rawName,
         isExpense: true,
-        fallbackIcon: sample.icon,
-        fallbackColor: sample.categoryColor,
+        fallbackIcon: sample?.icon ?? Transaction.iconForCategory(rawName),
+        fallbackColor:
+            sample?.categoryColor ?? Transaction.colorForCategory(rawName),
       );
-      final title = resolved.name.isNotEmpty ? resolved.name : displayName;
-      final ratio = totalSpending > 0 ? (amt / totalSpending) : 0.0;
-      final percentStr = '${(ratio * 100).round()}%';
+      final title = resolved.name.isNotEmpty ? resolved.name : rawName;
+      final ratio =
+          totalSpending > 0 ? (amt / totalSpending).clamp(0.0, 1.0) : 0.0;
+      final percentStr = '${wholePercents[i]}%';
       final formattedAmt =
           '₹${amt.toStringAsFixed(amt.truncateToDouble() == amt ? 0 : 2)}';
       categoryStats.add(
@@ -151,10 +197,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           icon: resolved.icon,
         ),
       );
-    });
-
-    // Sort categories by highest amount
-    categoryStats.sort((a, b) => b.ratio.compareTo(a.ratio));
+    }
 
     final totalSpendingStr =
         '₹${totalSpending.toStringAsFixed(totalSpending.truncateToDouble() == totalSpending ? 0 : 2)}';
@@ -286,32 +329,41 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                               fontWeight: FontWeight.w500,
                             ),
                           ),
-                          if (prevSpending > 0)
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: (isSpendingDown ? AppTheme.primaryMint : AppTheme.accentPink).withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    isSpendingDown ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
-                                    color: isSpendingDown ? AppTheme.primaryMint : AppTheme.accentPink,
-                                    size: 14,
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    '$trendPercent% vs last month',
-                                    style: TextStyle(
+                          if (totalSpending > 0 || prevSpending > 0) ...[
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: (isSpendingDown ? AppTheme.primaryMint : AppTheme.accentPink).withValues(alpha: 0.15),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      isSpendingDown ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
                                       color: isSpendingDown ? AppTheme.primaryMint : AppTheme.accentPink,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
+                                      size: 14,
                                     ),
-                                  ),
-                                ],
+                                    const SizedBox(width: 4),
+                                    Flexible(
+                                      child: Text(
+                                        trendText,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: isSpendingDown ? AppTheme.primaryMint : AppTheme.accentPink,
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
+                          ],
                         ],
                       ),
                       const SizedBox(height: 8),

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'transaction.dart';
+import '../services/financial_calculator.dart';
 
 /// Budget status outcome at month end or when reviewing a monthly cycle.
 enum MonthlyBudgetOutcome {
@@ -102,18 +103,9 @@ class MonthlyBudgetSummary {
       budgetedSpent += b.calculateSpent(transactions);
     }
 
-    double monthExpenses = 0.0;
-    double monthIncome = 0.0;
-    for (final tx in transactions) {
-      if (tx.isDeleted) continue;
-      if (tx.date.year == year && tx.date.month == month) {
-        if (tx.type == TransactionType.expense) {
-          monthExpenses += tx.amount;
-        } else if (tx.type == TransactionType.income) {
-          monthIncome += tx.amount;
-        }
-      }
-    }
+    final monthCalc = FinancialCalculator.forMonth(transactions, year, month);
+    final monthExpenses = monthCalc.totalExpense;
+    final monthIncome = monthCalc.totalIncome;
 
     final isEnd = effectiveNow.year == year &&
         effectiveNow.month == month &&
@@ -261,8 +253,7 @@ class Budget {
     double spent = 0.0;
     final targetCat = normalizeCategory(category);
     for (final tx in transactions) {
-      if (!tx.isDeleted &&
-          tx.type == TransactionType.expense &&
+      if (FinancialCalculator.isConsumptionExpense(tx) &&
           normalizeCategory(tx.category) == targetCat &&
           tx.date.year == year &&
           tx.date.month == month) {

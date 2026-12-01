@@ -3,6 +3,7 @@ import '../models/transaction.dart';
 import '../models/budget.dart';
 import '../models/savings_goal.dart';
 import '../models/lent_borrowed_record.dart';
+import 'financial_calculator.dart';
 import 'roast_engine.dart';
 
 /// Represents a deterministic financial calculation result over a specific dataset and period.
@@ -187,192 +188,57 @@ class FinancialIntelligenceEngine {
 
   /// Checks if a transaction is a transfer between accounts or vaults.
   /// Transfers MUST NOT count as consumption expenses or earned income.
-  static bool isTransfer(Transaction tx) {
-    if (tx.type == TransactionType.transfer) return true;
-    if (tx.isInvestment) return true;
-    final cat = tx.category.toLowerCase().trim();
-    final title = tx.title.toLowerCase().trim();
-    return cat == 'bank transfer' ||
-        cat == 'sent to friend' ||
-        cat == 'savings vault' ||
-        cat == 'wallet transfer' ||
-        cat == 'own account transfer' ||
-        title.contains('transfer') ||
-        title.contains('vault deposit');
-  }
+  static bool isTransfer(Transaction tx) => FinancialCalculator.isTransfer(tx);
 
   /// Checks if an entry is a refund or reimbursement.
-  static bool isRefund(Transaction tx) {
-    final note = tx.note.toLowerCase();
-    final title = tx.title.toLowerCase();
-    final cat = tx.category.toLowerCase();
-    return note.contains('refund') ||
-        note.contains('reimbursement') ||
-        note.contains('cashback') ||
-        title.contains('refund') ||
-        title.contains('cashback') ||
-        cat.contains('refund');
-  }
+  static bool isRefund(Transaction tx) => FinancialCalculator.isRefund(tx);
 
   /// Checks if an entry is money lent out to someone (a receivable asset).
-  static bool isMoneyLent(Transaction tx) {
-    if (tx.type == TransactionType.lent || tx.isLent) return true;
-    final note = tx.note.toLowerCase();
-    final title = tx.title.toLowerCase();
-    final cat = tx.category.toLowerCase();
-    return cat == 'money lent' ||
-        note.contains('lent') ||
-        note.contains('loan given') ||
-        note.contains('lend') ||
-        title.contains('lent to') ||
-        title.contains('loan to');
-  }
+  static bool isMoneyLent(Transaction tx) =>
+      FinancialCalculator.isMoneyLent(tx);
 
   /// Checks if an entry is money borrowed from someone (a liability).
-  static bool isMoneyBorrowed(Transaction tx) {
-    if (tx.type == TransactionType.borrowed || tx.isBorrowed) return true;
-    final note = tx.note.toLowerCase();
-    final title = tx.title.toLowerCase();
-    final cat = tx.category.toLowerCase();
-    return cat == 'money borrowed' ||
-        note.contains('borrowed') ||
-        note.contains('loan taken') ||
-        title.contains('borrowed from') ||
-        title.contains('loan from');
-  }
+  static bool isMoneyBorrowed(Transaction tx) =>
+      FinancialCalculator.isMoneyBorrowed(tx);
 
   /// Checks if an entry is a repayment for lent/borrowed money.
-  static bool isRepayment(Transaction tx) {
-    if (tx.type == TransactionType.repaymentReceived ||
-        tx.type == TransactionType.repaymentMade ||
-        tx.isRepaymentReceived ||
-        tx.isRepaymentMade) {
-      return true;
-    }
-    final note = tx.note.toLowerCase();
-    final title = tx.title.toLowerCase();
-    final cat = tx.category.toLowerCase();
-    return cat == 'repayment received' ||
-        cat == 'repayment made' ||
-        note.contains('repaid') ||
-        note.contains('repayment') ||
-        note.contains('returned money') ||
-        title.contains('repayment') ||
-        title.contains('returned money');
-  }
+  static bool isRepayment(Transaction tx) =>
+      FinancialCalculator.isRepayment(tx);
 
   // ───────────────────────────────────────────────────────────────────────────
   // 2. DETERMINISTIC FINANCIAL AUDIT & AGGREGATION
   // ───────────────────────────────────────────────────────────────────────────
 
-  /// Computes exact financial metrics for a specific time range.
+  /// Computes exact financial metrics for a specific time range via [FinancialCalculator].
   FinancialAuditSummary computeAudit({
     required List<Transaction> transactions,
     required DateTime startDate,
     required DateTime endDate,
   }) {
-    double grossIncome = 0.0;
-    double grossExpense = 0.0;
-    double totalTransfers = 0.0;
-    double totalRefunds = 0.0;
-    double moneyLent = 0.0;
-    double moneyBorrowed = 0.0;
-    double repaymentsReceived = 0.0;
-    double repaymentsMade = 0.0;
-
-    final Map<String, double> categoryExpenses = {};
-    final Map<String, double> categoryIncome = {};
-    int count = 0;
-
-    for (final tx in transactions) {
-      // Date boundary check [startDate, endDate] inclusive
-      if (tx.date.isBefore(startDate) || tx.date.isAfter(endDate)) {
-        continue;
-      }
-      count++;
-
-      // 1. Refunds: Netting out against expenses to prevent double-counting
-      if (isRefund(tx)) {
-        totalRefunds += tx.amount;
-        continue;
-      }
-
-      // 2. Money Lent: Outflow tracked as asset, not consumed expense
-      if (isMoneyLent(tx)) {
-        moneyLent += tx.amount;
-        continue;
-      }
-
-      // 3. Money Borrowed: Inflow tracked as liability, not earned income
-      if (isMoneyBorrowed(tx)) {
-        moneyBorrowed += tx.amount;
-        continue;
-      }
-
-      // 4. Repayments
-      if (isRepayment(tx)) {
-        if (tx.type == TransactionType.repaymentReceived ||
-            tx.isRepaymentReceived ||
-            tx.type == TransactionType.income) {
-          repaymentsReceived += tx.amount;
-        } else {
-          repaymentsMade += tx.amount;
-        }
-        continue;
-      }
-
-      // 5. Transfers & Investments: Excluded from income and expense
-      if (isTransfer(tx)) {
-        totalTransfers += tx.amount;
-        continue;
-      }
-
-      // 6. Standard Income
-      if (tx.type == TransactionType.income) {
-        grossIncome += tx.amount;
-        categoryIncome[tx.category] =
-            (categoryIncome[tx.category] ?? 0.0) + tx.amount;
-      }
-
-      // 7. Standard Expense
-      if (tx.type == TransactionType.expense) {
-        grossExpense += tx.amount;
-        categoryExpenses[tx.category] =
-            (categoryExpenses[tx.category] ?? 0.0) + tx.amount;
-      }
-    }
-
-    // Net expense after subtracting received refunds from expense total
-    final netExpense = max(0.0, grossExpense - totalRefunds);
-    final netSavings = grossIncome - netExpense;
-
-    String topCat = 'None';
-    double topAmt = 0.0;
-    categoryExpenses.forEach((cat, amt) {
-      if (amt > topAmt) {
-        topAmt = amt;
-        topCat = cat;
-      }
-    });
+    final result = FinancialCalculator.compute(
+      transactions: transactions,
+      startDate: startDate,
+      endDate: endDate,
+    );
 
     return FinancialAuditSummary(
       startDate: startDate,
       endDate: endDate,
-      grossExpense: grossExpense,
-      totalIncome: grossIncome,
-      totalExpense: netExpense,
-      netSavings: netSavings,
-      totalTransfers: totalTransfers,
-      totalRefunds: totalRefunds,
-      totalMoneyLent: moneyLent,
-      totalMoneyBorrowed: moneyBorrowed,
-      totalRepaymentsReceived: repaymentsReceived,
-      totalRepaymentsMade: repaymentsMade,
-      categoryExpenses: categoryExpenses,
-      categoryIncome: categoryIncome,
-      topCategory: topCat,
-      topCategoryAmount: topAmt,
-      transactionCount: count,
+      grossExpense: result.grossExpense,
+      totalIncome: result.totalIncome,
+      totalExpense: result.totalExpense,
+      netSavings: result.netSavings,
+      totalTransfers: result.totalTransfers,
+      totalRefunds: result.totalRefunds,
+      totalMoneyLent: result.totalMoneyLent,
+      totalMoneyBorrowed: result.totalMoneyBorrowed,
+      totalRepaymentsReceived: result.totalRepaymentsReceived,
+      totalRepaymentsMade: result.totalRepaymentsMade,
+      categoryExpenses: result.categoryExpenses,
+      categoryIncome: result.categoryIncome,
+      topCategory: result.topCategory,
+      topCategoryAmount: result.topCategoryAmount,
+      transactionCount: result.activeTransactionCount,
     );
   }
 
@@ -414,10 +280,13 @@ class FinancialIntelligenceEngine {
 
     // Determine data sufficiency status
     DataSufficiencyStatus status;
-    final hasAnyIncome = audit.totalIncome > 0 || transactions.any((t) => t.type == TransactionType.income);
-    final hasAnyExpense = audit.totalExpense > 0 || transactions.any((t) => t.type == TransactionType.expense);
+    final activeTxs = transactions.where((t) => !t.isDeleted).toList();
+    final hasAnyIncome = audit.totalIncome > 0 ||
+        activeTxs.any((t) => FinancialCalculator.isEarnedIncome(t));
+    final hasAnyExpense = audit.totalExpense > 0 ||
+        activeTxs.any((t) => FinancialCalculator.isConsumptionExpense(t));
 
-    if (transactions.isEmpty || (!hasAnyIncome && !hasAnyExpense)) {
+    if (activeTxs.isEmpty || (!hasAnyIncome && !hasAnyExpense)) {
       status = DataSufficiencyStatus.zeroData;
     } else if (audit.totalExpense == 0 && audit.totalIncome > 0) {
       status = DataSufficiencyStatus.incomeOnly;
@@ -866,6 +735,10 @@ class FinancialIntelligenceEngine {
         final change = insights.incomeChangePercent;
         final sign = change >= 0 ? '+' : '';
         buffer.writeln('• **Income Change:** $sign${change.toStringAsFixed(1)}%');
+      } else if (insights.totalIncome > 0) {
+        buffer.writeln('• **Income Change:** New income (no income recorded last month)');
+      } else {
+        buffer.writeln('• **Income Change:** 0% (no income in either month)');
       }
       if (insights.totalIncome > prev) {
         buffer.writeln('• Pattern: Your earned income increased this month.');
@@ -1460,6 +1333,7 @@ class FinancialIntelligenceEngine {
       double bal = availableBalance ?? 0.0;
       if (availableBalance == null) {
         for (final tx in transactions) {
+          if (tx.isDeleted) continue;
           if (tx.isCashOutflow) bal -= tx.amount;
           if (tx.isCashInflow) bal += tx.amount;
         }
@@ -1486,10 +1360,7 @@ class FinancialIntelligenceEngine {
           q.contains('this month') || q.contains('current month');
       final validExpenses = transactions
           .where((tx) {
-            if (tx.type != TransactionType.expense ||
-                isTransfer(tx) ||
-                isRefund(tx) ||
-                isMoneyLent(tx)) {
+            if (!FinancialCalculator.isConsumptionExpense(tx)) {
               return false;
             }
             if (isThisMonth) {
@@ -1590,10 +1461,7 @@ class FinancialIntelligenceEngine {
       }
 
       final todayExpenses = transactions.where((tx) =>
-          tx.type == TransactionType.expense &&
-          !isTransfer(tx) &&
-          !isRefund(tx) &&
-          !isMoneyLent(tx) &&
+          FinancialCalculator.isConsumptionExpense(tx) &&
           !tx.date.isBefore(start) &&
           !tx.date.isAfter(end)).toList();
 
@@ -1645,10 +1513,7 @@ class FinancialIntelligenceEngine {
       }
 
       final yExpenses = transactions.where((tx) =>
-          tx.type == TransactionType.expense &&
-          !isTransfer(tx) &&
-          !isRefund(tx) &&
-          !isMoneyLent(tx) &&
+          FinancialCalculator.isConsumptionExpense(tx) &&
           !tx.date.isBefore(start) &&
           !tx.date.isAfter(end)).toList();
 
@@ -1689,7 +1554,7 @@ class FinancialIntelligenceEngine {
         endDate: end,
       );
 
-      final spendAmount = audit.grossExpense > 0 ? audit.grossExpense : audit.totalExpense;
+      final spendAmount = audit.totalExpense;
       final dailyAvg = spendAmount / 7.0;
 
       final buffer = StringBuffer();
@@ -1697,7 +1562,7 @@ class FinancialIntelligenceEngine {
       buffer.writeln('• **Total Spent:** **₹${_formatCurrency(spendAmount)}**');
       if (audit.totalRefunds > 0) {
         buffer.writeln(
-            '• **Net Spending (after ₹${_formatCurrency(audit.totalRefunds)} refunds):** ₹${_formatCurrency(audit.totalExpense)}');
+            '• **Gross Spending (before ₹${_formatCurrency(audit.totalRefunds)} refunds):** ₹${_formatCurrency(audit.grossExpense)}');
       }
       buffer.writeln('• **Daily Average:** ₹${_formatCurrency(dailyAvg)}/day');
 
@@ -2097,9 +1962,14 @@ class FinancialIntelligenceEngine {
       final prevName = _monthName(prevDate.month);
 
       final diffExpense = curAudit.totalExpense - prevAudit.totalExpense;
-      final pctExpense = prevAudit.totalExpense > 0
-          ? ((diffExpense / prevAudit.totalExpense) * 100).toStringAsFixed(1)
-          : 'N/A';
+      final expComparison = FinancialCalculator.comparePeriods(
+        current: curAudit.totalExpense,
+        previous: prevAudit.totalExpense,
+      );
+      final incComparison = FinancialCalculator.comparePeriods(
+        current: curAudit.totalIncome,
+        previous: prevAudit.totalIncome,
+      );
 
       final diffIncome = curAudit.totalIncome - prevAudit.totalIncome;
 
@@ -2109,12 +1979,19 @@ class FinancialIntelligenceEngine {
       buffer.writeln('  - $prevName: ₹${_formatCurrency(prevAudit.totalExpense)}');
       buffer.writeln('  - $curName: ₹${_formatCurrency(curAudit.totalExpense)}');
 
-      if (diffExpense > 0) {
+      if (expComparison.isNewActivity) {
         buffer.writeln(
-            '  - Difference: 🔺 **+₹${_formatCurrency(diffExpense)}** (+$pctExpense%)');
+            '  - Difference: 🔺 **+₹${_formatCurrency(diffExpense)}** (New spending; ₹0 recorded in $prevName)');
+      } else if (expComparison.isBothZero) {
+        buffer.writeln('  - Difference: Exact match with last month (₹0 in both periods).');
+      } else if (diffExpense > 0) {
+        final pctStr = expComparison.exactPercent!.toStringAsFixed(1);
+        buffer.writeln(
+            '  - Difference: 🔺 **+₹${_formatCurrency(diffExpense)}** (+$pctStr%)');
       } else if (diffExpense < 0) {
+        final pctStr = expComparison.exactPercent!.toStringAsFixed(1);
         buffer.writeln(
-            '  - Difference: 🔻 **-₹${_formatCurrency(diffExpense.abs())}** ($pctExpense%)');
+            '  - Difference: 🔻 **-₹${_formatCurrency(diffExpense.abs())}** ($pctStr%)');
       } else {
         buffer.writeln('  - Difference: Exact match with last month.');
       }
@@ -2122,9 +1999,16 @@ class FinancialIntelligenceEngine {
       buffer.writeln('\n• **Income:**');
       buffer.writeln('  - $prevName: ₹${_formatCurrency(prevAudit.totalIncome)}');
       buffer.writeln('  - $curName: ₹${_formatCurrency(curAudit.totalIncome)}');
-      if (diffIncome != 0) {
+      if (incComparison.isNewActivity) {
+        buffer.writeln(
+            '  - Difference: +₹${_formatCurrency(diffIncome)} (New income; ₹0 recorded in $prevName)');
+      } else if (diffIncome != 0) {
         final sign = diffIncome > 0 ? '+' : '-';
-        buffer.writeln('  - Difference: $sign₹${_formatCurrency(diffIncome.abs())}');
+        final pctStr = incComparison.exactPercent != null
+            ? ' (${diffIncome > 0 ? '+' : ''}${incComparison.exactPercent!.toStringAsFixed(1)}%)'
+            : '';
+        buffer.writeln(
+            '  - Difference: $sign₹${_formatCurrency(diffIncome.abs())}$pctStr');
       }
 
       buffer.writeln('\n• **Net Savings:**');
@@ -2535,25 +2419,78 @@ class FinancialIntelligenceEngine {
 
     final totalFormatted = '₹${_formatCurrency(targetAmount)}';
 
+    // Build 3 proportional reduction buckets that always sum strictly to targetAmount
+    // and whose percent ratios sum strictly to 1.0 (never repeating 100% targetAmount x 3).
+    final List<({String label, double amount})> rawPlanBuckets;
+    if (itemizedPlans.isNotEmpty) {
+      final top1Amt = (itemizedPlans[0]['reduction'] as num).toDouble();
+      final top1Cat = itemizedPlans[0]['category'] as String;
+
+      if (itemizedPlans.length == 1) {
+        final remaining = max(0.0, targetAmount - top1Amt);
+        final halfRem = (remaining * 0.6).roundToDouble();
+        final restRem = max(0.0, remaining - halfRem);
+        rawPlanBuckets = [
+          (label: '$top1Cat Trim', amount: min(targetAmount, top1Amt)),
+          (label: 'Discretionary Buffer', amount: halfRem),
+          (label: 'Impulse Spend Cap', amount: restRem),
+        ];
+      } else if (itemizedPlans.length == 2) {
+        final top2Amt = (itemizedPlans[1]['reduction'] as num).toDouble();
+        final top2Cat = itemizedPlans[1]['category'] as String;
+        final remaining = max(0.0, targetAmount - top1Amt - top2Amt);
+        rawPlanBuckets = [
+          (label: '$top1Cat Trim', amount: top1Amt),
+          (label: '$top2Cat Trim', amount: top2Amt),
+          (label: 'Variable Spend Cap', amount: remaining),
+        ];
+      } else {
+        final top2Amt = (itemizedPlans[1]['reduction'] as num).toDouble();
+        final top2Cat = itemizedPlans[1]['category'] as String;
+        final restAmt = max(0.0, targetAmount - top1Amt - top2Amt);
+        final thirdLabel = itemizedPlans.length == 3
+            ? '${itemizedPlans[2]['category']} Trim'
+            : 'Other Discretionary Trims';
+        rawPlanBuckets = [
+          (label: '$top1Cat Trim', amount: top1Amt),
+          (label: '$top2Cat Trim', amount: top2Amt),
+          (label: thirdLabel, amount: restAmt),
+        ];
+      }
+    } else {
+      final cut1 = (targetAmount * 0.50).roundToDouble();
+      final cut2 = (targetAmount * 0.30).roundToDouble();
+      final cut3 = max(0.0, targetAmount - cut1 - cut2);
+      rawPlanBuckets = [
+        (label: 'Food & Dining Trim (50%)', amount: cut1),
+        (label: 'Shopping Reduction (30%)', amount: cut2),
+        (label: 'Entertainment Pause (20%)', amount: cut3),
+      ];
+    }
+
+    final bucketAmounts = rawPlanBuckets.map((b) => b.amount).toList();
+    final bucketSum = bucketAmounts.fold<double>(0.0, (s, v) => s + v);
+    final denom = bucketSum > 0 ? bucketSum : 1.0;
+
     return FinancialEngineResponse(
       text: buffer.toString().trim(),
       hasPlanCard: true,
       planData: {
         'total': totalFormatted,
         'needs': {
-          'label': 'Target Goal',
-          'amount': totalFormatted,
-          'percent': 1.0,
+          'label': rawPlanBuckets[0].label,
+          'amount': '₹${_formatCurrency(bucketAmounts[0])}',
+          'percent': bucketAmounts[0] / denom,
         },
         'wants': {
-          'label': 'Proposed Reductions',
-          'amount': totalFormatted,
-          'percent': 1.0,
+          'label': rawPlanBuckets[1].label,
+          'amount': '₹${_formatCurrency(bucketAmounts[1])}',
+          'percent': bucketAmounts[1] / denom,
         },
         'savings': {
-          'label': 'Projected Savings Target',
-          'amount': totalFormatted,
-          'percent': 1.0,
+          'label': rawPlanBuckets[2].label,
+          'amount': '₹${_formatCurrency(bucketAmounts[2])}',
+          'percent': bucketAmounts[2] / denom,
         },
         'status': isGoalPersisted ? 'Tracked' : 'Proposed',
       },
@@ -2978,8 +2915,9 @@ class FinancialIntelligenceEngine {
       final hasSpecificTarget = tokens.length > 5;
       if (hasSpecificTarget) {
         final categoryMatched = transactions.any((tx) =>
-            q.contains(tx.category.toLowerCase()) ||
-            q.contains(tx.title.toLowerCase()));
+            !tx.isDeleted &&
+            (q.contains(tx.category.toLowerCase()) ||
+                q.contains(tx.title.toLowerCase())));
         if (!categoryMatched) {
           return const FinancialEngineResponse(
             text: '🤔 **Clarification Needed:**\n\n'

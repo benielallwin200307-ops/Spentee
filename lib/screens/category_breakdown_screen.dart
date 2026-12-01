@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/transaction.dart';
+import '../services/financial_calculator.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
@@ -27,6 +28,7 @@ class CategoryBreakdownScreen extends StatelessWidget {
   final DateTime selectedPeriod;
   final PeriodMode periodMode;
   final bool isLoading;
+  final List<String>? aggregatedCategories;
 
   const CategoryBreakdownScreen({
     super.key,
@@ -37,6 +39,7 @@ class CategoryBreakdownScreen extends StatelessWidget {
     required this.selectedPeriod,
     required this.periodMode,
     this.isLoading = false,
+    this.aggregatedCategories,
   });
 
   static const List<String> _monthNames = [
@@ -103,10 +106,18 @@ class CategoryBreakdownScreen extends StatelessWidget {
     }
   }
 
-  /// Check whether transaction matches the category via Category ID, exact name,
-  /// or strictly guarded legacy aliases (never hijacking distinct custom categories).
+  /// Check whether transaction matches the category via aggregated bucket,
+  /// Category ID, exact name, or strictly guarded legacy aliases (never hijacking
+  /// distinct custom categories).
   bool _matchesCategory(Transaction tx, AppState appState) {
     final txCat = tx.category.trim().toLowerCase();
+
+    if (aggregatedCategories != null && aggregatedCategories!.isNotEmpty) {
+      final bucketSet =
+          aggregatedCategories!.map((c) => c.trim().toLowerCase()).toSet();
+      return bucketSet.contains(txCat);
+    }
+
     final targetCat = categoryName.trim().toLowerCase();
 
     // 1. If categoryId corresponds to a custom category, enforce exact name match
@@ -161,13 +172,22 @@ class CategoryBreakdownScreen extends StatelessWidget {
     final appState = AppStateScope.of(context);
     final allTxs = appState.transactions;
 
-    // Exclude income, transfers, lend/borrow, and repayments. Only include regular expenses.
+    // Exclude income, transfers, lend/borrow, and repayments using shared calculator.
     final matchingTxs = allTxs.where((tx) {
-      if (tx.isDeleted) return false;
-      if (tx.type != TransactionType.expense) return false;
+      if (!FinancialCalculator.isConsumptionExpense(tx)) return false;
       if (!_matchesPeriod(tx.date)) return false;
       return _matchesCategory(tx, appState);
     }).toList();
+
+    // Deduct period-matched refunds belonging to this category/bucket so totals reconcile with Insights.
+    double matchingRefunds = 0.0;
+    for (final tx in allTxs) {
+      if (FinancialCalculator.isRefund(tx) &&
+          _matchesPeriod(tx.date) &&
+          _matchesCategory(tx, appState)) {
+        matchingRefunds += tx.amount;
+      }
+    }
 
     // Sort descending by transaction date
     matchingTxs.sort((a, b) => b.date.compareTo(a.date));
@@ -186,8 +206,9 @@ class CategoryBreakdownScreen extends StatelessWidget {
     final displayColor = resolvedVisual.color;
     final displayIcon = resolvedVisual.icon;
 
-    // Dynamic totals
-    final double totalSpent = matchingTxs.fold<double>(0.0, (sum, tx) => sum + tx.amount);
+    // Dynamic net total (matching Insights after category refunds)
+    final double grossSpent = matchingTxs.fold<double>(0.0, (sum, tx) => sum + tx.amount);
+    final double totalSpent = (grossSpent - matchingRefunds).clamp(0.0, double.infinity);
     final int txCount = matchingTxs.length;
 
     return Scaffold(

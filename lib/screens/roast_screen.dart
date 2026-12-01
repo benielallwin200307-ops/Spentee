@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../state/app_state.dart';
-import '../models/transaction.dart';
 import '../models/roast.dart';
+import '../services/financial_calculator.dart';
 
 /// Screen 11 — Today's Roast & Insights Screen
 class RoastScreen extends StatefulWidget {
@@ -20,11 +20,22 @@ class _RoastScreenState extends State<RoastScreen> {
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
     final roast = appState.currentRoast;
+    final now = appState.currentDateTime;
 
+    // Scope RoastScreen insights & savings suggestions strictly to the active calendar month
+    // using the shared FinancialCalculator rules (never lifetime totals claimed as monthly).
+    final monthCalc = FinancialCalculator.forMonth(
+      appState.transactions,
+      now.year,
+      now.month,
+    );
     final expenseTxs = appState.transactions
-        .where((t) => t.type == TransactionType.expense)
+        .where((t) =>
+            FinancialCalculator.isConsumptionExpense(t) &&
+            t.date.year == now.year &&
+            t.date.month == now.month)
         .toList();
-    final bool hasData = expenseTxs.length >= 3;
+    final bool hasData = expenseTxs.length >= 3 && monthCalc.totalExpense > 0;
 
     String insightText;
     String weekendLabel = 'Fri - Sun Average';
@@ -35,24 +46,29 @@ class _RoastScreenState extends State<RoastScreen> {
 
     if (!hasData) {
       insightText =
-          'Add at least 3 transactions to reveal your personalized spending patterns.';
+          'Add at least 3 expenses this month to reveal your personalized spending patterns.';
       weekendLabel = 'Transactions Logged';
       weekendVal = '${expenseTxs.length}';
       weekdayLabel = 'Data Needed';
       weekdayVal = '3 minimum';
-      suggestionText =
-          'Log your daily expenses to unlock tailored insights and savings opportunities.';
+      if (monthCalc.topCategory != 'None' && monthCalc.topCategoryAmount > 0) {
+        final potentialSavings = (monthCalc.topCategoryAmount * 0.15).round();
+        suggestionText =
+            'Trimming 15% off your ${monthCalc.topCategory} spend can save ₹$potentialSavings this month.';
+      } else {
+        suggestionText =
+            'Log your daily expenses to unlock tailored insights and savings opportunities.';
+      }
     } else {
       double weekendSpend = 0.0;
       double weekdaySpend = 0.0;
       final weekendDays = <String>{};
       final weekdayDays = <String>{};
-      final catSpend = <String, double>{};
 
       for (final tx in expenseTxs) {
-        catSpend[tx.category] = (catSpend[tx.category] ?? 0.0) + tx.amount;
         final dStr = '${tx.date.year}-${tx.date.month}-${tx.date.day}';
-        if (tx.date.weekday == DateTime.saturday ||
+        if (tx.date.weekday == DateTime.friday ||
+            tx.date.weekday == DateTime.saturday ||
             tx.date.weekday == DateTime.sunday) {
           weekendSpend += tx.amount;
           weekendDays.add(dStr);
@@ -83,15 +99,10 @@ class _RoastScreenState extends State<RoastScreen> {
             'Your daily spending is balanced between weekdays and weekends.';
       }
 
-      final topCat = catSpend.entries.fold<MapEntry<String, double>?>(
-        null,
-        (prev, curr) => (prev == null || curr.value > prev.value) ? curr : prev,
-      );
-
-      if (topCat != null && topCat.value > 0) {
-        final potentialSavings = (topCat.value * 0.15).round();
+      if (monthCalc.topCategory != 'None' && monthCalc.topCategoryAmount > 0) {
+        final potentialSavings = (monthCalc.topCategoryAmount * 0.15).round();
         suggestionText =
-            'Trimming 15% off your ${topCat.key} spend can save ₹$potentialSavings this month.';
+            'Trimming 15% off your ${monthCalc.topCategory} spend can save ₹$potentialSavings this month.';
       } else {
         suggestionText =
             'Keep tracking daily expenses to build an emergency fund!';
