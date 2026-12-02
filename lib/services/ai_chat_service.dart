@@ -9,6 +9,7 @@ import '../models/lent_borrowed_record.dart';
 import '../models/roast.dart';
 import '../models/savings_goal.dart';
 import '../models/transaction.dart';
+import '../utils/storage_directory_resolver.dart';
 import 'financial_intelligence_engine.dart';
 
 /// Service managing Spentee AI responses, local storage of chat sessions,
@@ -21,6 +22,10 @@ class AiChatService {
   @visibleForTesting
   Future<String?> Function()? testIdTokenProvider;
 
+  /// Optional test hook for overriding local chat history directory.
+  @visibleForTesting
+  Directory? testStorageDirOverride;
+
   String _chatHistoryFilename(String? uid) {
     final safeUid = (uid ?? '').trim().replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '');
     if (safeUid.isEmpty) {
@@ -29,26 +34,10 @@ class AiChatService {
     return 'spentee_chat_history_$safeUid.json';
   }
 
-  Future<Directory?> _resolveStorageDirectory() async {
-    try {
-      final androidFiles = Directory('/data/user/0/com.spentee.spentee/files');
-      if (await androidFiles.exists()) {
-        return androidFiles;
-      }
-      final androidAppFlutter =
-          Directory('/data/user/0/com.spentee.spentee/app_flutter');
-      if (await androidAppFlutter.exists()) {
-        return androidAppFlutter;
-      }
-      final localDir = Directory('.spentee_storage');
-      if (!await localDir.exists()) {
-        await localDir.create(recursive: true);
-      }
-      return localDir;
-    } catch (e) {
-      debugPrint('Chat history storage error: $e');
-      return null;
-    }
+  Future<Directory?> _resolveStorageDirectory() {
+    return StorageDirectoryResolver.resolve(
+      overrideDir: testStorageDirOverride,
+    );
   }
 
   // Storage file helper for local chat history partitioned per account UID.

@@ -18,6 +18,7 @@ import '../services/notification_service.dart';
 // ignore_for_file: depend_on_referenced_packages
 import '../utils/date_restriction.dart';
 import '../utils/amount_validation.dart';
+import '../utils/storage_directory_resolver.dart';
 
 /// Central state manager with persistent user profile and theme preferences.
 class AppState extends ChangeNotifier {
@@ -1202,32 +1203,10 @@ class AppState extends ChangeNotifier {
 
   List<Transaction> get transactions => List.unmodifiable(_transactions);
 
-  Future<Directory?> _getAppStorageDirectory() async {
-    try {
-      if (_storageDirOverrideForTesting != null) {
-        if (!await _storageDirOverrideForTesting!.exists()) {
-          await _storageDirOverrideForTesting!.create(recursive: true);
-        }
-        return _storageDirOverrideForTesting;
-      }
-      final androidFiles = Directory('/data/user/0/com.spentee.spentee/files');
-      if (await androidFiles.exists()) {
-        return androidFiles;
-      }
-      final androidAppFlutter =
-          Directory('/data/user/0/com.spentee.spentee/app_flutter');
-      if (await androidAppFlutter.exists()) {
-        return androidAppFlutter;
-      }
-      final localDir = Directory('.spentee_storage');
-      if (!await localDir.exists()) {
-        await localDir.create(recursive: true);
-      }
-      return localDir;
-    } catch (e) {
-      debugPrint('App storage directory lookup error: $e');
-      return null;
-    }
+  Future<Directory?> _getAppStorageDirectory() {
+    return StorageDirectoryResolver.resolve(
+      overrideDir: _storageDirOverrideForTesting,
+    );
   }
 
   /// Create local immutable backup copies of all JSON persistence files before sync operations.

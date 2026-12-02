@@ -616,140 +616,290 @@ class RoastLibrary {
     );
   }
 
-  /// Dynamic data-driven templates with verified placeholder interpolation.
+  /// Dynamic data-driven templates with verified placeholder interpolation
+  /// localized across all 6 supported languages.
   static List<RoastItem> getDataDrivenTemplates(
     String language, {
     RoastIntensity intensity = RoastIntensity.savage,
   }) {
     final canon = normalizeLanguage(language);
-    final list = dataDrivenTemplates
-        .map((t) => t.copyWith(language: canon, intensity: intensity))
-        .toList();
-
-    switch (intensity) {
-      case RoastIntensity.friendly:
-        list.addAll([
-          RoastItem(
-            id: 'tpl_f_food',
-            language: canon,
-            category: 'Food & Dining',
-            situation: RoastCategory.foodDining,
-            mascotEmoji: '🍕',
-            intensity: RoastIntensity.friendly,
-            text: "{amount} on {category}? Your tastebuds are clearly enjoying a wonderful feast this month! 🍕✨",
-          ),
-          RoastItem(
-            id: 'tpl_f_shopping',
-            language: canon,
-            category: 'Shopping',
-            situation: RoastCategory.shopping,
-            mascotEmoji: '🛍️',
-            intensity: RoastIntensity.friendly,
-            text: "{amount} on shopping! Your wardrobe is glowing with new additions! 🛍️✨",
-          ),
-          RoastItem(
-            id: 'tpl_f_budget',
-            language: canon,
-            category: 'Budget Overrun',
-            situation: RoastCategory.budgetOverspending,
-            mascotEmoji: '🎯',
-            intensity: RoastIntensity.friendly,
-            text: "Your {category} budget crossed its {budget} target by {amount}. Let's gently steer it back next week! 🎯🌱",
-          ),
-          RoastItem(
-            id: 'tpl_f_top',
-            language: canon,
-            category: 'Top Outflow',
-            situation: RoastCategory.highSpendingCategories,
-            mascotEmoji: '👑',
-            intensity: RoastIntensity.friendly,
-            text: "{category} took {percentage} of your spends ({amount}). A clear favorite in your book! 👑📊",
-          ),
-        ]);
-        break;
-
-      case RoastIntensity.brutal:
-        list.addAll([
-          RoastItem(
-            id: 'tpl_b_food',
-            language: canon,
-            category: 'Food & Dining',
-            situation: RoastCategory.foodDining,
-            mascotEmoji: '💀',
-            intensity: RoastIntensity.brutal,
-            text: "{amount} on {category}? Local restaurants should add your portrait to their dining hall of fame! 💀🍽️",
-          ),
-          RoastItem(
-            id: 'tpl_b_shopping',
-            language: canon,
-            category: 'Shopping',
-            situation: RoastCategory.shopping,
-            mascotEmoji: '🛍️',
-            intensity: RoastIntensity.brutal,
-            text: "{amount} on shopping! Your shopping cart is officially the most expensive habit in the zip code! 🛍️📉",
-          ),
-          RoastItem(
-            id: 'tpl_b_budget',
-            language: canon,
-            category: 'Budget Overrun',
-            situation: RoastCategory.budgetOverspending,
-            mascotEmoji: '🛑',
-            intensity: RoastIntensity.brutal,
-            text: "Your {category} budget of {budget} was exceeded by {amount}! You didn't just cross the limit, you incinerated it! 🛑🔥",
-          ),
-          RoastItem(
-            id: 'tpl_b_top',
-            language: canon,
-            category: 'Top Outflow',
-            situation: RoastCategory.highSpendingCategories,
-            mascotEmoji: '🕳️',
-            intensity: RoastIntensity.brutal,
-            text: "{category} swallowed {percentage} of your expenses ({amount}). Your funds fell into a black hole! 🕳️🌪️",
-          ),
-        ]);
-        break;
-
-      case RoastIntensity.savage:
-        list.addAll([
-          RoastItem(
-            id: 'tpl_s_food',
-            language: canon,
-            category: 'Food & Dining',
-            situation: RoastCategory.foodDining,
-            mascotEmoji: '🍕',
-            intensity: RoastIntensity.savage,
-            text: "{amount} on {category}? Your kitchen must be wondering why it even exists! 🍕📦",
-          ),
-          RoastItem(
-            id: 'tpl_s_shopping',
-            language: canon,
-            category: 'Shopping',
-            situation: RoastCategory.shopping,
-            mascotEmoji: '🛒',
-            intensity: RoastIntensity.savage,
-            text: "{amount} on shopping! Your shopping cart is clearly the most hardworking member of this household! 🛒💳",
-          ),
-          RoastItem(
-            id: 'tpl_s_budget',
-            language: canon,
-            category: 'Budget Overrun',
-            situation: RoastCategory.budgetOverspending,
-            mascotEmoji: '🛑',
-            intensity: RoastIntensity.savage,
-            text: "Your {category} budget had one job ({budget}). You blew past it by {amount}! 🛑🏖️",
-          ),
-          RoastItem(
-            id: 'tpl_s_top',
-            language: canon,
-            category: 'Top Outflow',
-            situation: RoastCategory.highSpendingCategories,
-            mascotEmoji: '👑',
-            intensity: RoastIntensity.savage,
-            text: "{category} took {percentage} of your money ({amount}). You're basically running their company! 👑💸",
-          ),
-        ]);
-        break;
+    final localizedTemplates = _localizedIntensityTemplates(canon, intensity);
+    if (canon != 'English') {
+      return localizedTemplates;
     }
-    return list;
+    return [
+      ...dataDrivenTemplates.map(
+        (t) => t.copyWith(language: canon, intensity: intensity),
+      ),
+      ...localizedTemplates,
+    ];
+  }
+
+  static List<RoastItem> _localizedIntensityTemplates(
+    String canonLang,
+    RoastIntensity intensity,
+  ) {
+    final defs = switch (intensity) {
+      RoastIntensity.friendly => const [
+          (
+            id: 'tpl_f_food',
+            category: 'Food & Dining',
+            situation: RoastCategory.foodDining,
+            emoji: '🍕',
+            texts: {
+              'English':
+                  "{amount} on {category}? Your tastebuds are clearly enjoying a wonderful feast this month! 🍕✨",
+              'Tamil':
+                  "{category} la {amount} selavu! Unga taste buds indha maasam semma treat enjoy pannudhu! 🍕✨",
+              'Hindi':
+                  "{category} par {amount} kharch! Lagta hai is mahine aapke tastebuds ko mast treat mil rahi hai! 🍕✨",
+              'Telugu':
+                  "{category} meeda {amount} kharchu! Ee nela mee tastebuds manchi treat enjoy chesthunnayi! 🍕✨",
+              'Malayalam':
+                  "{category}-il {amount} chelavu! Ee maasam ningalude tastebuds nalla treat aaghoshikkunnu! 🍕✨",
+              'Kannada':
+                  "{category} mele {amount} kharchu! Ee tingalu nimma tastebuds super feast enjoy madtide! 🍕✨",
+            },
+          ),
+          (
+            id: 'tpl_f_shopping',
+            category: 'Shopping',
+            situation: RoastCategory.shopping,
+            emoji: '🛍️',
+            texts: {
+              'English':
+                  "{amount} on shopping! Your wardrobe is glowing with new additions! 🛍️✨",
+              'Tamil':
+                  "Shopping la {amount}! Unga wardrobe pudhu collections oda minungudhu! 🛍️✨",
+              'Hindi':
+                  "Shopping mein {amount}! Aapka wardrobe naye collections se chamak raha hai! 🛍️✨",
+              'Telugu':
+                  "Shopping lo {amount}! Mee wardrobe kotha collections tho merisipothondi! 🛍️✨",
+              'Malayalam':
+                  "Shopping-il {amount}! Ningale wardrobe puthiya collections kondu thilangunnu! 🛍️✨",
+              'Kannada':
+                  "Shopping nalli {amount}! Nimma wardrobe hosa collections jote shine aagtide! 🛍️✨",
+            },
+          ),
+          (
+            id: 'tpl_f_budget',
+            category: 'Budget Overrun',
+            situation: RoastCategory.budgetOverspending,
+            emoji: '🎯',
+            texts: {
+              'English':
+                  "Your {category} budget crossed its {budget} target by {amount}. Let's gently steer it back next week! 🎯🌱",
+              'Tamil':
+                  "Unga {category} budget {budget} limit-a {amount} thaandiyirukku. Adutha vaaram balance pannalam! 🎯🌱",
+              'Hindi':
+                  "Aapka {category} budget {budget} target se {amount} aage nikal gaya. Agle hafte track par le aayein! 🎯🌱",
+              'Telugu':
+                  "Mee {category} budget {budget} target ni {amount} daatindi. Vache vaaram malli balance cheddam! 🎯🌱",
+              'Malayalam':
+                  "Ningale {category} budget {budget} paridhiye {amount} kadannu. Adutha aazhcha thirichethikkaam! 🎯🌱",
+              'Kannada':
+                  "Nimma {category} budget {budget} guriyanna {amount} meeride. Mundina vaara sari madona! 🎯🌱",
+            },
+          ),
+          (
+            id: 'tpl_f_top',
+            category: 'Top Outflow',
+            situation: RoastCategory.highSpendingCategories,
+            emoji: '👑',
+            texts: {
+              'English':
+                  "{category} took {percentage} of your spends ({amount}). A clear favorite in your book! 👑📊",
+              'Tamil':
+                  "Unga selavila {percentage} ({amount}) {category} ku dhaan poyirukku. Top choice pola! 👑📊",
+              'Hindi':
+                  "Aapke kharchon ka {percentage} ({amount}) {category} mein gaya hai. Sabse pasandeeda hissa! 👑📊",
+              'Telugu':
+                  "Mee kharchullo {percentage} ({amount}) {category} ke vellindi. Clear top choice la undi! 👑📊",
+              'Malayalam':
+                  "Ningale chelavil {percentage} ({amount}) {category}-aanu. Top choice aayirikkum! 👑📊",
+              'Kannada':
+                  "Nimma kharchinalli {percentage} ({amount}) {category} ge hogide. Clear top choice! 👑📊",
+            },
+          ),
+        ],
+      RoastIntensity.brutal => const [
+          (
+            id: 'tpl_b_food',
+            category: 'Food & Dining',
+            situation: RoastCategory.foodDining,
+            emoji: '💀',
+            texts: {
+              'English':
+                  "{amount} on {category}? Local restaurants should add your portrait to their dining hall of fame! 💀🍽️",
+              'Tamil':
+                  "{category} ku {amount}-aa? Hotel kaaranga unga photo-va vip wall la maattanum pola! 💀🍽️",
+              'Hindi':
+                  "{category} par {amount}? Local restaurants ko aapki photo wall of fame par laga deni chahiye! 💀🍽️",
+              'Telugu':
+                  "{category} ki {amount} aa? Local restaurants mee photo ni hall of fame lo pettali! 💀🍽️",
+              'Malayalam':
+                  "{category}-inu {amount}-oo? Restaurants ningalude photo hall of fame-il vekkendi varum! 💀🍽️",
+              'Kannada':
+                  "{category} ge {amount}-aa? Restaurants nimma photo na hall of fame nalli hakabeku! 💀🍽️",
+            },
+          ),
+          (
+            id: 'tpl_b_shopping',
+            category: 'Shopping',
+            situation: RoastCategory.shopping,
+            emoji: '🛍️',
+            texts: {
+              'English':
+                  "{amount} on shopping! Your shopping cart is officially the most expensive habit in the zip code! 🛍️📉",
+              'Tamil':
+                  "Shopping la {amount}! Unga cart dhaan indha area laye periya selavu machine pola! 🛍️📉",
+              'Hindi':
+                  "Shopping mein {amount}! Aapka cart poore ilake ki sabse mehngi aadat ban chuka hai! 🛍️📉",
+              'Telugu':
+                  "Shopping lo {amount}! Mee cart ee area lone atyanta khareedaina alavaatu ayipoyindi! 🛍️📉",
+              'Malayalam':
+                  "Shopping-il {amount}! Ningale cart ee naattile ettavum chelavulla shilamaayi maari! 🛍️📉",
+              'Kannada':
+                  "Shopping nalli {amount}! Nimma cart ee area dalliye atyanta dubari alavaatu aagide! 🛍️📉",
+            },
+          ),
+          (
+            id: 'tpl_b_budget',
+            category: 'Budget Overrun',
+            situation: RoastCategory.budgetOverspending,
+            emoji: '🛑',
+            texts: {
+              'English':
+                  "Your {category} budget of {budget} was exceeded by {amount}! You didn't just cross the limit, you incinerated it! 🛑🔥",
+              'Tamil':
+                  "{budget} nu vecha {category} budget-a {amount} thaandi sidharadichittinga! Limit-e kaanom! 🛑🔥",
+              'Hindi':
+                  "{budget} ka {category} budget {amount} se paar ho gaya! Limit to aapne bhasm hi kar di! 🛑🔥",
+              'Telugu':
+                  "{budget} ani pettina {category} budget {amount} daatipoyindi! Limit ni poorthiga kaalchesaru! 🛑🔥",
+              'Malayalam':
+                  "{budget} aaya {category} budget {amount} kadannu poyi! Limit motham chambalaayi! 🛑🔥",
+              'Kannada':
+                  "{budget} itta {category} budget {amount} meerihoytu! Limit na poorthi sudisibittri! 🛑🔥",
+            },
+          ),
+          (
+            id: 'tpl_b_top',
+            category: 'Top Outflow',
+            situation: RoastCategory.highSpendingCategories,
+            emoji: '🕳️',
+            texts: {
+              'English':
+                  "{category} swallowed {percentage} of your expenses ({amount}). Your funds fell into a black hole! 🕳️🌪️",
+              'Tamil':
+                  "Unga selavila {percentage} ({amount}) {category} black hole maadhiri mulungiduchu! 🕳️🌪️",
+              'Hindi':
+                  "Aapke kharch ka {percentage} ({amount}) {category} nigal gaya. Paise black hole mein gaye! 🕳️🌪️",
+              'Telugu':
+                  "Mee kharchulo {percentage} ({amount}) {category} mingesindi. Dabbu black hole lo padinatte! 🕳️🌪️",
+              'Malayalam':
+                  "Chelavil {percentage} ({amount}) {category} vizhungi. Panam black hole-il veena pole! 🕳️🌪️",
+              'Kannada':
+                  "Kharchinalli {percentage} ({amount}) {category} nungibittide. Hana black hole ge hogide! 🕳️🌪️",
+            },
+          ),
+        ],
+      RoastIntensity.savage => const [
+          (
+            id: 'tpl_s_food',
+            category: 'Food & Dining',
+            situation: RoastCategory.foodDining,
+            emoji: '🍕',
+            texts: {
+              'English':
+                  "{amount} on {category}? Your kitchen must be wondering why it even exists! 🍕📦",
+              'Tamil':
+                  "{category} ku {amount}! Unga kitchen yedhukku irukkune yosikkum pola! 🍕📦",
+              'Hindi':
+                  "{category} par {amount}? Aapka kitchen soch raha hoga ki uska kaam kya hai! 🍕📦",
+              'Telugu':
+                  "{category} meeda {amount}? Mee kitchen assalu enduku undo alochisthuntundi! 🍕📦",
+              'Malayalam':
+                  "{category}-il {amount}? Ningale adukkala enthinaanennu chindhikkunnuundaakum! 🍕📦",
+              'Kannada':
+                  "{category} ge {amount}? Nimma kitchen yaake ide antha yochane madtirbeku! 🍕📦",
+            },
+          ),
+          (
+            id: 'tpl_s_shopping',
+            category: 'Shopping',
+            situation: RoastCategory.shopping,
+            emoji: '🛒',
+            texts: {
+              'English':
+                  "{amount} on shopping! Your shopping cart is clearly the most hardworking member of this household! 🛒💳",
+              'Tamil':
+                  "Shopping la {amount}! Veetla unga cart dhaan romba overtime paakkudhu! 🛒💳",
+              'Hindi':
+                  "Shopping mein {amount}! Ghar mein sabse zyada mehnat aapka cart hi kar raha hai! 🛒💳",
+              'Telugu':
+                  "Shopping lo {amount}! Intlo andarikante ekkuva work mee cart ye chesthondi! 🛒💳",
+              'Malayalam':
+                  "Shopping-il {amount}! Veettil ettavum kooduthal pani cheyyunnath ningalude cart aanu! 🛒💳",
+              'Kannada':
+                  "Shopping nalli {amount}! Maneyalli nimma cart ye atyanta hecchu kelasa madtide! 🛒💳",
+            },
+          ),
+          (
+            id: 'tpl_s_budget',
+            category: 'Budget Overrun',
+            situation: RoastCategory.budgetOverspending,
+            emoji: '🛑',
+            texts: {
+              'English':
+                  "Your {category} budget had one job ({budget}). You blew past it by {amount}! 🛑🏖️",
+              'Tamil':
+                  "{category} budget-oda orey velai {budget} kulla nikkiradhu. Neenga {amount} adhigama thaandittinga! 🛑🏖️",
+              'Hindi':
+                  "{category} budget ka ek hi kaam tha ({budget}). Aap {amount} aage nikal gaye! 🛑🏖️",
+              'Telugu':
+                  "{category} budget pani {budget} daggara aagatam. Meeru {amount} ekkuva daatesaru! 🛑🏖️",
+              'Malayalam':
+                  "{category} budget-inu oru joli undayirunnu ({budget}). Ningal {amount} kadannu poyi! 🛑🏖️",
+              'Kannada':
+                  "{category} budget kelasa {budget} olage irodu. Neevu {amount} jasti daatibittri! 🛑🏖️",
+            },
+          ),
+          (
+            id: 'tpl_s_top',
+            category: 'Top Outflow',
+            situation: RoastCategory.highSpendingCategories,
+            emoji: '👑',
+            texts: {
+              'English':
+                  "{category} took {percentage} of your money ({amount}). You're basically running their company! 👑💸",
+              'Tamil':
+                  "Unga kaasila {percentage} ({amount}) {category} eduthukichu. Avanga company-ye neenga dhaan nadathuringa! 👑💸",
+              'Hindi':
+                  "Aapke paise ka {percentage} ({amount}) {category} le gaya. Company aap hi chala rahe ho! 👑💸",
+              'Telugu':
+                  "Mee dabbulo {percentage} ({amount}) {category} theesukundi. Valla company meere nadipisthunnaru! 👑💸",
+              'Malayalam':
+                  "Ningale panathil {percentage} ({amount}) {category} kondupoyi. Company ningal thanne nadathunnu! 👑💸",
+              'Kannada':
+                  "Nimma hanadalli {percentage} ({amount}) {category} tegedukondide. Avara company neeve nadasthidira! 👑💸",
+            },
+          ),
+        ],
+    };
+
+    return defs
+        .map(
+          (d) => RoastItem(
+            id: d.id,
+            language: canonLang,
+            category: d.category,
+            situation: d.situation,
+            mascotEmoji: d.emoji,
+            intensity: intensity,
+            text: d.texts[canonLang] ?? d.texts['English']!,
+          ),
+        )
+        .toList();
   }
 }
