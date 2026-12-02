@@ -467,36 +467,72 @@ class _RoastScreenState extends State<RoastScreen> {
   }
 
   Widget _buildIntensitySelector(BuildContext context, AppState appState) {
+    final String description;
+    final Color descColor;
+    switch (appState.roastIntensity) {
+      case RoastIntensity.friendly:
+        description = 'Friendly: Lighthearted humor & encouraging nudges.';
+        descColor = AppTheme.primaryMint;
+        break;
+      case RoastIntensity.savage:
+        description = 'Savage: Sharp reality checks & playful accountability.';
+        descColor = AppTheme.accentYellow;
+        break;
+      case RoastIntensity.brutal:
+        description = 'Brutal: Unfiltered sarcasm on discretionary splurges.';
+        descColor = AppTheme.accentPink;
+        break;
+    }
+
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(4),
+      padding: const EdgeInsets.all(6),
       decoration: BoxDecoration(
         color: AppTheme.bgCard,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: AppTheme.borderSubtle),
       ),
-      child: Row(
+      child: Column(
         children: [
-          _buildIntensityOption(
-            intensity: RoastIntensity.friendly,
-            label: 'Friendly 😊',
-            activeColor: AppTheme.primaryMint,
-            current: appState.roastIntensity,
-            onTap: () => appState.setRoastIntensity(RoastIntensity.friendly),
+          Row(
+            children: [
+              _buildIntensityOption(
+                intensity: RoastIntensity.friendly,
+                label: 'Friendly 😊',
+                activeColor: AppTheme.primaryMint,
+                current: appState.roastIntensity,
+                onTap: () => appState.setRoastIntensity(RoastIntensity.friendly),
+              ),
+              _buildIntensityOption(
+                intensity: RoastIntensity.savage,
+                label: 'Savage 🔥',
+                activeColor: AppTheme.accentYellow,
+                current: appState.roastIntensity,
+                onTap: () => appState.setRoastIntensity(RoastIntensity.savage),
+              ),
+              _buildIntensityOption(
+                intensity: RoastIntensity.brutal,
+                label: 'Brutal 💀',
+                activeColor: AppTheme.accentPink,
+                current: appState.roastIntensity,
+                onTap: () => appState.setRoastIntensity(RoastIntensity.brutal),
+              ),
+            ],
           ),
-          _buildIntensityOption(
-            intensity: RoastIntensity.savage,
-            label: 'Savage 🔥',
-            activeColor: AppTheme.accentYellow,
-            current: appState.roastIntensity,
-            onTap: () => appState.setRoastIntensity(RoastIntensity.savage),
-          ),
-          _buildIntensityOption(
-            intensity: RoastIntensity.brutal,
-            label: 'Brutal 💀',
-            activeColor: AppTheme.accentPink,
-            current: appState.roastIntensity,
-            onTap: () => appState.setRoastIntensity(RoastIntensity.brutal),
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            child: Text(
+              description,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: descColor.withValues(alpha: 0.9),
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
           ),
         ],
       ),

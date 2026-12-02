@@ -176,7 +176,7 @@ class ProfileScreen extends StatelessWidget {
                             Text(
                               appState.userName.isNotEmpty
                                   ? appState.userName
-                                  : 'Team Seven',
+                                  : 'Spentee User',
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 19,
@@ -189,7 +189,7 @@ class ProfileScreen extends StatelessWidget {
                             Text(
                               appState.userEmail.isNotEmpty
                                   ? appState.userEmail
-                                  : 'teamseven7official@gmail.com',
+                                  : 'Email not linked',
                               style: const TextStyle(
                                 color: Color(0xFF7E9DA9),
                                 fontSize: 13,
@@ -317,6 +317,36 @@ class ProfileScreen extends StatelessWidget {
                     trailingText: appState.selectedLanguage,
                     trailingTextColor: AppTheme.primaryMint,
                     onTap: () => _showLanguageSheet(context, appState),
+                  ),
+                  const _CardDivider(),
+                  _ProfileOptionTile(
+                    icon: Icons.shield_outlined,
+                    iconBg: const Color(0xFF072E25),
+                    iconColor: AppTheme.primaryMint,
+                    title: 'AI Data Access Consent',
+                    subtitle:
+                        'Allow Spentee AI to read on-device summaries on request.',
+                    trailingText:
+                        appState.userConsentedToDataAnalysis ? 'Allowed' : 'Paused',
+                    trailingTextColor: appState.userConsentedToDataAnalysis
+                        ? AppTheme.primaryMint
+                        : AppTheme.textGrey,
+                    onTap: () {
+                      final next = !appState.userConsentedToDataAnalysis;
+                      appState.setConsentForAnalysis(next);
+                      final messenger = ScaffoldMessenger.of(context);
+                      messenger.clearSnackBars();
+                      messenger.showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            next
+                                ? 'AI financial data access enabled.'
+                                : 'AI financial data access paused.',
+                          ),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),
@@ -617,6 +647,7 @@ class ProfileScreen extends StatelessWidget {
   // --- MODAL: Edit Profile ---
   void _showEditProfileModal(BuildContext context, AppState appState) {
     final nameController = TextEditingController(text: appState.userName);
+    String? nameError;
 
     showModalBottomSheet(
       context: context,
@@ -627,7 +658,8 @@ class ProfileScreen extends StatelessWidget {
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (ctx) {
-        return Padding(
+        return StatefulBuilder(
+          builder: (modalCtx, setModalState) => Padding(
           padding: EdgeInsets.only(
             left: 20,
             right: 20,
@@ -675,8 +707,18 @@ class ProfileScreen extends StatelessWidget {
               TextField(
                 controller: nameController,
                 autofocus: false,
+                maxLength: 120,
+                textCapitalization: TextCapitalization.words,
+                onChanged: (_) {
+                  if (nameError != null) {
+                    setModalState(() => nameError = null);
+                  }
+                },
                 style: const TextStyle(color: Colors.white, fontSize: 15),
                 decoration: InputDecoration(
+                  counterText: '',
+                  errorText: nameError,
+                  errorStyle: const TextStyle(color: AppTheme.accentPink),
                   filled: true,
                   fillColor: const Color(0xFF061418),
                   hintText: 'Enter your name',
@@ -725,7 +767,7 @@ class ProfileScreen extends StatelessWidget {
                       child: Text(
                         appState.userEmail.isNotEmpty
                             ? appState.userEmail
-                            : 'teamseven7official@gmail.com',
+                            : 'Email not linked',
                         style: const TextStyle(
                           color: Color(0xFF829FA8),
                           fontSize: 14,
@@ -747,21 +789,27 @@ class ProfileScreen extends StatelessWidget {
                 child: ElevatedButton(
                   onPressed: () async {
                     final newName = nameController.text.trim();
-                    if (newName.isNotEmpty) {
-                      await appState.updateUserName(newName);
-                      if (context.mounted) {
-                        Navigator.pop(ctx);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              'Profile updated to "$newName" ✨',
-                              style: const TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                            backgroundColor: const Color(0xFF092E27),
-                            behavior: SnackBarBehavior.floating,
+                    if (newName.isEmpty) {
+                      setModalState(() {
+                        nameError = 'Please enter your display name.';
+                      });
+                      return;
+                    }
+                    await appState.updateUserName(newName);
+                    if (context.mounted) {
+                      Navigator.pop(ctx);
+                      final messenger = ScaffoldMessenger.of(context);
+                      messenger.clearSnackBars();
+                      messenger.showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'Profile updated to "$newName" ✨',
+                            style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
-                        );
-                      }
+                          backgroundColor: const Color(0xFF092E27),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
                     }
                   },
                   style: ElevatedButton.styleFrom(
@@ -782,6 +830,7 @@ class ProfileScreen extends StatelessWidget {
               ),
             ],
           ),
+        ),
         );
       },
     );

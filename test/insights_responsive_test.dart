@@ -109,7 +109,7 @@ void main() {
               reason: 'Found RenderFlex overflow on $label: ${overflows.map((e) => e.summary).toList()}');
 
           // Verify AI Insight card content is rendered properly
-          expect(find.text('AI Insight • Hiro'), findsOneWidget);
+          expect(find.text('AI Insight • Spentee AI'), findsOneWidget);
           expect(find.byIcon(Icons.auto_awesome), findsOneWidget);
           expect(find.byIcon(Icons.insights_rounded), findsOneWidget);
           expect(find.byIcon(Icons.chevron_right_rounded), findsAtLeastNWidgets(1));
@@ -131,7 +131,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Tap on the AI Insight card
-      await tester.tap(find.text('AI Insight • Hiro'));
+      await tester.tap(find.text('AI Insight • Spentee AI'));
       await tester.pumpAndSettle();
 
       // Verify ChatScreen was pushed

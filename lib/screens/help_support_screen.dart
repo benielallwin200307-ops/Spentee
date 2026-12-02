@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../config/app_config.dart';
 import '../theme/app_theme.dart';
 
@@ -98,6 +99,24 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
         behavior: SnackBarBehavior.floating,
       ),
     );
+  }
+
+  Future<void> _emailSupport() async {
+    final mailUri = Uri(
+      scheme: 'mailto',
+      path: AppConfig.supportEmail,
+      queryParameters: const {'subject': 'Spentee Support Request'},
+    );
+    try {
+      final launched = await launchUrl(mailUri);
+      if (!launched && mounted) {
+        _copySupportEmail();
+      }
+    } catch (_) {
+      if (mounted) {
+        _copySupportEmail();
+      }
+    }
   }
 
   void _showFeedbackModal() {
@@ -206,9 +225,9 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
     );
   }
 
-  Widget _buildCopyEmailButton() {
+  Widget _buildEmailSupportButton() {
     return InkWell(
-      onTap: _copySupportEmail,
+      onTap: _emailSupport,
       borderRadius: BorderRadius.circular(12),
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 12),
@@ -224,11 +243,48 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
             SizedBox(width: 8),
             Flexible(
               child: Text(
-                'Copy Support Email',
+                'Email Support',
                 style: TextStyle(
                   color: Color(0xFF03161C),
                   fontSize: 13,
                   fontWeight: FontWeight.w800,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCopyEmailButton() {
+    return InkWell(
+      onTap: _copySupportEmail,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFF061B22),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: AppTheme.primaryMint.withValues(alpha: 0.35),
+          ),
+        ),
+        child: const Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.copy_rounded, color: AppTheme.primaryMint, size: 16),
+            SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                'Copy Support Email',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
                 ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -376,21 +432,30 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
                     const SizedBox(height: 16),
                     LayoutBuilder(
                       builder: (context, constraints) {
-                        if (constraints.maxWidth < 260) {
+                        if (constraints.maxWidth < 280) {
                           return Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
+                              _buildEmailSupportButton(),
+                              const SizedBox(height: 10),
                               _buildCopyEmailButton(),
                               const SizedBox(height: 10),
                               _buildFeedbackButton(isFullWidth: true),
                             ],
                           );
                         }
-                        return Row(
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Expanded(child: _buildCopyEmailButton()),
-                            const SizedBox(width: 10),
-                            _buildFeedbackButton(isFullWidth: false),
+                            Row(
+                              children: [
+                                Expanded(child: _buildEmailSupportButton()),
+                                const SizedBox(width: 10),
+                                Expanded(child: _buildCopyEmailButton()),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            _buildFeedbackButton(isFullWidth: true),
                           ],
                         );
                       },

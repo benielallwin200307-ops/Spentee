@@ -110,6 +110,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     appState.setLanguage(name);
   }
 
+  void _onSkip() {
+    final appState = AppStateScope.of(context);
+    appState.setLanguage(_selectedLanguage);
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const LoginScreen()),
+    );
+  }
+
   void _onNext() {
     if (_currentStep < _steps.length - 1) {
       _pageController.nextPage(
@@ -278,6 +286,42 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     top: false,
                     child: Column(
                       children: [
+                        if (_currentStep < _steps.length - 1)
+                          Padding(
+                            padding: EdgeInsets.only(
+                              top: MediaQuery.paddingOf(context).top + 8,
+                              right: 16,
+                            ),
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton(
+                                key: const ValueKey('onboarding_skip_button'),
+                                onPressed: _onSkip,
+                                style: TextButton.styleFrom(
+                                  foregroundColor: const Color(0xFFB8CBD8),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 6,
+                                  ),
+                                  backgroundColor:
+                                      const Color(0xFF061E29).withValues(alpha: 0.72),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(20),
+                                    side: const BorderSide(
+                                      color: Color(0xFF1A4658),
+                                    ),
+                                  ),
+                                ),
+                                child: const Text(
+                                  'Skip',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                         // Header & central content in PageView
                         Expanded(
                           child: PageView.builder(
@@ -941,6 +985,15 @@ class _LanguageStepView extends StatelessWidget {
                 size: const Size(116, 5),
                 painter: _CurvedUnderlinePainter(
                   color: _OnboardingScreenState.mintGreen,
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Customizes AI Roast & voice tone',
+                style: TextStyle(
+                  color: Color(0xFF9BB4BE),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
             ],

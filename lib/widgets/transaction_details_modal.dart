@@ -168,9 +168,10 @@ class TransactionDetailsModal extends StatelessWidget {
     final displayAmount = '$prefix${tx.formattedAmount}';
 
     return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-        child: Column(
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -458,6 +459,7 @@ class TransactionDetailsModal extends StatelessWidget {
           ],
         ),
       ),
+    ),
     );
   }
 

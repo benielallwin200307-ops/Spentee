@@ -14,11 +14,12 @@ import '../models/budget.dart';
 import 'budget_management_screen.dart';
 import '../ads/adaptive_banner_ad_widget.dart';
 import '../ads/ad_ids.dart';
+import 'profile_screen.dart';
 
 /// Screen 9 — Home / Dashboard Screen
 /// Matches the reference storyboard: greeting, balance card, 3 shortcut buttons,
 /// AI summary banner, and recent transactions with "See all" link.
-class HomeScreen extends StatelessWidget {
+class HomeScreen extends StatefulWidget {
   final VoidCallback? onOpenInsights;
   final VoidCallback? onOpenChallenges;
   final VoidCallback? onOpenProfile;
@@ -29,6 +30,13 @@ class HomeScreen extends StatelessWidget {
     this.onOpenChallenges,
     this.onOpenProfile,
   });
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  bool _hideBalance = false;
 
   void _openAddTransaction(BuildContext context, TransactionType initialType) {
     Navigator.of(context).push(
@@ -44,62 +52,13 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
-  void _showThemeSelectionSheet(BuildContext context, AppState state) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: AppTheme.bgCard,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'Theme Accent',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Select your preferred color accent for charts and highlights',
-              style: TextStyle(color: AppTheme.textGrey, fontSize: 13),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 20),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                GestureMapOption(
-                  name: 'Neon Mint',
-                  color: const Color(0xFF00E676),
-                  icon: Icons.eco_rounded,
-                  isSelected: state.selectedMascot == 'male',
-                  onTap: () {
-                    state.setSelectedMascot('male');
-                    Navigator.pop(ctx);
-                  },
-                ),
-                GestureMapOption(
-                  name: 'Radiant Pink',
-                  color: const Color(0xFFFF528E),
-                  icon: Icons.favorite_rounded,
-                  isSelected: state.selectedMascot == 'female',
-                  onTap: () {
-                    state.setSelectedMascot('female');
-                    Navigator.pop(ctx);
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-          ],
-        ),
-      ),
+  void _openProfileScreen(BuildContext context) {
+    if (widget.onOpenProfile != null) {
+      widget.onOpenProfile!();
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const ProfileScreen()),
     );
   }
 
@@ -107,6 +66,10 @@ class HomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
     final theme = appState.mascotTheme;
+    final bool isCloudSynced = appState.isAuthenticated &&
+        appState.userUid.isNotEmpty &&
+        !appState.userUid.startsWith('local_') &&
+        !appState.requiresEmailVerification;
 
     final availBal = appState.availableBalance;
     final balanceStr =
@@ -179,8 +142,7 @@ class HomeScreen extends StatelessWidget {
                           ? appState.userName[0]
                           : 'A',
                       hasGlow: true,
-                      onTap: onOpenProfile ??
-                          () => _showThemeSelectionSheet(context, appState),
+                      onTap: () => _openProfileScreen(context),
                     ),
                   ],
                 ),
@@ -201,22 +163,53 @@ class HomeScreen extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              'Available Balance',
-                              style: TextStyle(
-                                color: AppTheme.textGrey,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w500,
-                              ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Flexible(
+                                  child: Text(
+                                    'Available Balance',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: AppTheme.textGrey,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                InkWell(
+                                  key: const ValueKey('home_toggle_balance_visibility'),
+                                  onTap: () => setState(() {
+                                    _hideBalance = !_hideBalance;
+                                  }),
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(2),
+                                    child: Icon(
+                                      _hideBalance
+                                          ? Icons.visibility_off_outlined
+                                          : Icons.visibility_outlined,
+                                      size: 16,
+                                      color: AppTheme.textGrey,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                             const SizedBox(height: 6),
-                            Text(
-                              balanceStr,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 34,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: -0.5,
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                _hideBalance ? '₹ ••••••' : balanceStr,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 34,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: -0.5,
+                                ),
                               ),
                             ),
                             const SizedBox(height: 8),
@@ -282,12 +275,19 @@ class HomeScreen extends StatelessWidget {
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                const Icon(Icons.visibility_outlined,
-                                    size: 14, color: AppTheme.textGrey),
+                                Icon(
+                                  isCloudSynced
+                                      ? Icons.cloud_done_outlined
+                                      : Icons.shield_outlined,
+                                  size: 14,
+                                  color: AppTheme.textGrey,
+                                ),
                                 const SizedBox(width: 4),
                                 Flexible(
                                   child: Text(
-                                    'Local Mode • Secure',
+                                    isCloudSynced
+                                        ? 'Cloud Synced • Firebase'
+                                        : 'Local Mode • Secure',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(

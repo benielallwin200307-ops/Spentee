@@ -878,6 +878,7 @@ class AppState extends ChangeNotifier {
         'userProfiles': _userProfiles,
         'recentRoastIds': _recentRoastIds,
         'roastIntensity': _roastIntensity.name,
+        'userConsentedToDataAnalysis': _userConsentedToDataAnalysis,
       };
       await file.writeAsString(jsonEncode(data));
 
@@ -968,6 +969,10 @@ class AppState extends ChangeNotifier {
               orElse: () => RoastIntensity.savage,
             );
           }
+          if (data['userConsentedToDataAnalysis'] is bool) {
+            _userConsentedToDataAnalysis =
+                data['userConsentedToDataAnalysis'] as bool;
+          }
         }
       }
 
@@ -992,6 +997,11 @@ class AppState extends ChangeNotifier {
           _selectedMascot = _userProfiles[currentUser.uid]['selectedMascot'];
           _userGender = _selectedMascot;
         }
+        if (_userProfiles.containsKey(currentUser.uid) &&
+            _userProfiles[currentUser.uid]['userConsentedToDataAnalysis'] is bool) {
+          _userConsentedToDataAnalysis =
+              _userProfiles[currentUser.uid]['userConsentedToDataAnalysis'] as bool;
+        }
       } else if (data['isAuthenticated'] == true &&
           data['userUid'] is String &&
           (data['userUid'] as String).isNotEmpty) {
@@ -1001,6 +1011,11 @@ class AppState extends ChangeNotifier {
             _userProfiles[_userUid]['selectedMascot'] != null) {
           _selectedMascot = _userProfiles[_userUid]['selectedMascot'];
           _userGender = _selectedMascot;
+        }
+        if (_userProfiles.containsKey(_userUid) &&
+            _userProfiles[_userUid]['userConsentedToDataAnalysis'] is bool) {
+          _userConsentedToDataAnalysis =
+              _userProfiles[_userUid]['userConsentedToDataAnalysis'] as bool;
         }
       } else {
         _isAuthenticated = false;
@@ -3399,9 +3414,34 @@ class AppState extends ChangeNotifier {
   bool _userConsentedToDataAnalysis = false;
   bool get userConsentedToDataAnalysis => _userConsentedToDataAnalysis;
 
+  String? _pendingConsentQuery;
+  String? get pendingConsentQuery => _pendingConsentQuery;
+
   void setConsentForAnalysis(bool consented) {
     _userConsentedToDataAnalysis = consented;
+    if (!consented) {
+      _pendingConsentQuery = null;
+    }
+    if (_userUid.isNotEmpty) {
+      final existing = _userProfiles[_userUid] is Map
+          ? Map<String, dynamic>.from(_userProfiles[_userUid])
+          : <String, dynamic>{};
+      existing['userConsentedToDataAnalysis'] = consented;
+      _userProfiles[_userUid] = existing;
+    }
     notifyListeners();
+    saveToStorage();
+  }
+
+  Future<void> grantConsentAndReanalyze() async {
+    final retryQuery = _pendingConsentQuery;
+    _pendingConsentQuery = null;
+    setConsentForAnalysis(true);
+    await sendUserChatMessage(
+      (retryQuery != null && retryQuery.trim().isNotEmpty)
+          ? retryQuery
+          : 'Review my spending this month',
+    );
   }
 
   String _currentSessionId = 'session_${DateTime.now().millisecondsSinceEpoch}';
@@ -3482,6 +3522,10 @@ class AppState extends ChangeNotifier {
         userMascot: _selectedMascot,
         conversationHistory: _chatMessages,
       );
+      if ((aiMsg.actionButtons ?? const [])
+          .contains('Grant Permission & Analyze')) {
+        _pendingConsentQuery = trimmed;
+      }
       _chatMessages.add(aiMsg);
     } catch (e) {
       _chatMessages.add(

@@ -2081,14 +2081,18 @@ class _LentBorrowedScreenState extends State<LentBorrowedScreen>
                       children: [
                         const Text('🎉', style: TextStyle(fontSize: 22)),
                         const SizedBox(width: 8),
-                        Text(
-                          record.type == DebtType.lent
-                              ? 'Record Repayment from ${record.personName}'
-                              : 'Record Repayment to ${record.personName}',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
+                        Expanded(
+                          child: Text(
+                            record.type == DebtType.lent
+                                ? 'Record Repayment from ${record.personName}'
+                                : 'Record Repayment to ${record.personName}',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                         ),
                       ],

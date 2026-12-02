@@ -6,6 +6,9 @@ import '../state/app_state.dart';
 import '../models/roast.dart';
 import '../models/budget.dart';
 import '../models/savings_goal.dart';
+import '../models/transaction.dart';
+import '../utils/amount_validation.dart';
+import 'add_transaction_screen.dart';
 import 'chat_history_screen.dart';
 import '../widgets/spentee_loading.dart';
 import '../ads/adaptive_banner_ad_widget.dart';
@@ -69,7 +72,12 @@ class _ChatScreenState extends State<ChatScreen> {
     _scrollToBottom();
   }
 
-  void _showAttachmentSheet() {
+  void _showAttachmentSheet(AppState appState) {
+    final recentTxs = appState.transactions
+        .where((t) => !t.isDeleted)
+        .take(5)
+        .toList();
+
     showModalBottomSheet(
       context: context,
       backgroundColor: AppTheme.bgCard,
@@ -93,52 +101,48 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
               const SizedBox(height: 6),
               const Text(
-                'Attach an expense note or recent transaction for personalized advice.',
+                'Attach one of your recent recorded transactions for personalized context.',
                 style: TextStyle(color: AppTheme.textGrey, fontSize: 13),
               ),
-              const SizedBox(height: 18),
-              ListTile(
-                leading: Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: AppTheme.primaryMint.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(12),
+              const SizedBox(height: 16),
+              if (recentTxs.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    'No recorded transactions yet. Add an expense or income first to attach it as context.',
+                    style: TextStyle(color: AppTheme.textDim, fontSize: 13),
                   ),
-                  child: const Icon(Icons.receipt_long_rounded,
-                      color: AppTheme.primaryMint),
-                ),
-                title: const Text('Attach Recent Grocery Bill',
-                    style: TextStyle(color: Colors.white, fontSize: 14)),
-                subtitle: const Text('Supermarket Groceries (₹1,292)',
-                    style: TextStyle(color: AppTheme.textDim, fontSize: 12)),
-                onTap: () {
-                  setState(() {
-                    _attachedReceiptName = 'Grocery Bill (₹1,292)';
-                  });
-                  Navigator.of(ctx).pop();
-                },
-              ),
-              ListTile(
-                leading: Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: AppTheme.accentCyan.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(12),
+                )
+              else
+                ...recentTxs.map(
+                  (tx) => ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: tx.categoryColor.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(tx.icon, color: tx.categoryColor),
+                    ),
+                    title: Text(
+                      tx.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white, fontSize: 14),
+                    ),
+                    subtitle: Text(
+                      '${tx.category} (${tx.formattedAmount})',
+                      style: const TextStyle(color: AppTheme.textDim, fontSize: 12),
+                    ),
+                    onTap: () {
+                      setState(() {
+                        _attachedReceiptName = '${tx.title} (${tx.formattedAmount})';
+                      });
+                      Navigator.of(ctx).pop();
+                    },
                   ),
-                  child: const Icon(Icons.directions_car_rounded,
-                      color: AppTheme.accentCyan),
                 ),
-                title: const Text('Attach Fuel & Transit Recharge',
-                    style: TextStyle(color: Colors.white, fontSize: 14)),
-                subtitle: const Text('Commute expense (₹1,418)',
-                    style: TextStyle(color: AppTheme.textDim, fontSize: 12)),
-                onTap: () {
-                  setState(() {
-                    _attachedReceiptName = 'Commute Pass (₹1,418)';
-                  });
-                  Navigator.of(ctx).pop();
-                },
-              ),
             ],
           ),
         ),
@@ -148,6 +152,12 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _showAllPopularQuestions(AppState appState) {
     final extraQuestions = [
+      {
+        'title': 'What can Spentee AI do?',
+        'desc': 'Overview of assistant capabilities',
+        'icon': Icons.auto_awesome_rounded,
+        'color': AppTheme.primaryMint,
+      },
       {
         'title': 'Monthly financial summary',
         'desc': 'Comprehensive monthly report',
@@ -185,40 +195,40 @@ class _ChatScreenState extends State<ChatScreen> {
         'color': const Color(0xFF00E676),
       },
       {
-        'title': 'How much did I spend today?',
-        'desc': 'Daily expense summary',
-        'icon': Icons.calendar_today_rounded,
-        'color': AppTheme.primaryMint,
-      },
-      {
         'title': 'How much did I earn this month?',
         'desc': 'Monthly earnings overview',
         'icon': Icons.attach_money_rounded,
         'color': AppTheme.accentCyan,
       },
       {
-        'title': 'Where did most of my money go?',
-        'desc': 'Top spending categories',
-        'icon': Icons.pie_chart_rounded,
-        'color': AppTheme.accentOrange,
-      },
-      {
-        'title': 'How much budget do I have left?',
-        'desc': 'Remaining budget balance',
-        'icon': Icons.account_balance_wallet_rounded,
-        'color': AppTheme.accentPink,
-      },
-      {
-        'title': 'How can I save more money?',
-        'desc': 'Personalized saving tips',
-        'icon': Icons.savings_rounded,
+        'title': 'Compare this month with last month',
+        'desc': 'Month-over-month delta check',
+        'icon': Icons.compare_arrows_rounded,
         'color': AppTheme.accentPurple,
       },
       {
-        'title': 'Where can I reduce my spending?',
-        'desc': 'Identify spending cuts',
-        'icon': Icons.bar_chart_rounded,
+        'title': 'Who owes me money?',
+        'desc': 'Pending lent collections & dues',
+        'icon': Icons.handshake_rounded,
+        'color': AppTheme.primaryMint,
+      },
+      {
+        'title': 'Roast me',
+        'desc': 'Witty feedback on your habits',
+        'icon': Icons.local_fire_department_rounded,
+        'color': AppTheme.accentOrange,
+      },
+      {
+        'title': 'What is an SIP?',
+        'desc': 'Financial literacy explainer',
+        'icon': Icons.trending_up_rounded,
         'color': AppTheme.accentCyan,
+      },
+      {
+        'title': 'What is an emergency fund?',
+        'desc': 'Safety buffer guidelines',
+        'icon': Icons.security_rounded,
+        'color': AppTheme.primaryMint,
       },
     ];
 
@@ -411,17 +421,15 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _showSetBudgetDialog(AppState state) {
-    String selectedCat = 'Food & Drinks';
+    final categories = state.customCategories
+        .where((c) => c.isExpense)
+        .map((c) => c.name)
+        .toList();
+    if (categories.isEmpty) {
+      categories.add('Food & Drinks');
+    }
+    String selectedCat = categories.first;
     final amountController = TextEditingController(text: '5000');
-    final categories = [
-      'Food & Drinks',
-      'Shopping',
-      'Transport',
-      'Bills & Utilities',
-      'Entertainment',
-      'Groceries',
-      'Health & Care',
-    ];
 
     showDialog(
       context: context,
@@ -474,7 +482,8 @@ class _ChatScreenState extends State<ChatScreen> {
               const SizedBox(height: 12),
               TextField(
                 controller: amountController,
-                keyboardType: TextInputType.number,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: const [AmountTextInputFormatter()],
                 style: const TextStyle(color: Colors.white, fontSize: 14),
                 decoration: const InputDecoration(
                   labelText: 'Monthly Limit (₹)',
@@ -494,24 +503,50 @@ class _ChatScreenState extends State<ChatScreen> {
                   style: TextStyle(color: AppTheme.textGrey)),
             ),
             ElevatedButton(
-              onPressed: () {
-                final amt = double.tryParse(amountController.text) ?? 5000.0;
-                final now = DateTime.now();
+              onPressed: () async {
+                final messenger = ScaffoldMessenger.of(context);
+                final validation =
+                    AmountValidation.parseAndValidate(amountController.text);
+                if (!validation.isValid) {
+                  messenger.showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        validation.errorMessage ??
+                            'Please enter a valid budget amount greater than ₹0',
+                      ),
+                      backgroundColor: AppTheme.accentPink,
+                    ),
+                  );
+                  return;
+                }
+                final amt = validation.amount!;
+                if (validation.requiresConfirmation) {
+                  final confirmed =
+                      await AmountValidation.confirmLargeAmountIfNeeded(
+                    ctx,
+                    amount: amt,
+                    itemLabel: 'monthly budget',
+                  );
+                  if (!confirmed || !ctx.mounted) return;
+                }
+                final now = state.currentDateTime;
                 Navigator.of(ctx).pop();
 
                 final budget = Budget(
-                  id: 'b_${selectedCat.toLowerCase().replaceAll(' ', '_')}',
+                  id: 'b_${now.year}_${now.month}_${now.millisecondsSinceEpoch}',
                   category: selectedCat,
                   limitAmount: amt,
                   period: 'Monthly',
                   year: now.year,
                   month: now.month,
                 );
-                state.addBudget(budget);
+                await state.addBudget(budget);
 
-                ScaffoldMessenger.of(context).showSnackBar(
+                messenger.showSnackBar(
                   SnackBar(
-                    content: Text('Budget for $selectedCat set to ₹${amt.toStringAsFixed(0)}!'),
+                    content: Text(
+                      'Budget for $selectedCat set to ${AmountValidation.formatIndianRupees(amt)}!',
+                    ),
                     backgroundColor: AppTheme.bgSurface,
                     behavior: SnackBarBehavior.floating,
                   ),
@@ -526,6 +561,132 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  String _formatSessionDate(DateTime dt) {
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    final now = DateTime.now();
+    final isToday =
+        dt.year == now.year && dt.month == now.month && dt.day == now.day;
+    final prefix = isToday ? 'Today, ' : '';
+    return '$prefix${months[dt.month - 1]} ${dt.day}, ${dt.year}';
+  }
+
+  List<String> _dedupeActionButtons(List<String> actions) {
+    final seen = <String>{};
+    final result = <String>[];
+    for (final item in actions) {
+      final key = item.trim().toLowerCase();
+      if (key.isEmpty || seen.contains(key)) continue;
+      seen.add(key);
+      result.add(item);
+    }
+    return result;
+  }
+
+  void _showConsentDialog(AppState appState) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.bgCard,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: const BorderSide(color: AppTheme.borderColor),
+        ),
+        title: const Row(
+          children: [
+            Icon(Icons.shield_outlined, color: AppTheme.primaryMint, size: 22),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'AI Data Access Consent',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          appState.userConsentedToDataAnalysis
+              ? 'Spentee AI currently has permission to inspect your on-device transaction and budget summaries to answer questions.'
+              : 'Spentee AI currently has data analysis paused. Grant access whenever you want personalized answers from your recorded expenses and budgets.',
+          style: const TextStyle(
+            color: AppTheme.textGrey,
+            fontSize: 13.5,
+            height: 1.5,
+          ),
+        ),
+        actions: [
+          if (appState.userConsentedToDataAnalysis)
+            TextButton(
+              onPressed: () {
+                appState.setConsentForAnalysis(false);
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('AI financial data analysis paused.'),
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+              },
+              child: const Text(
+                'Revoke Access',
+                style: TextStyle(
+                  color: AppTheme.accentPink,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            )
+          else
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                appState.grantConsentAndReanalyze();
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('AI financial data access enabled.'),
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.primaryMint,
+                foregroundColor: AppTheme.bgDark,
+              ),
+              child: const Text(
+                'Grant Access',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text(
+              'Close',
+              style: TextStyle(
+                color: AppTheme.textGrey,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -608,7 +769,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
                   const SizedBox(height: 18),
 
-                  // Date separator (Screen 6)
+                  // Date separator (dynamic current date)
                   Center(
                     child: Container(
                       padding: const EdgeInsets.symmetric(
@@ -617,9 +778,9 @@ class _ChatScreenState extends State<ChatScreen> {
                         color: AppTheme.bgCard.withValues(alpha: 0.6),
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: const Text(
-                        'Today, Oct 18, 2026',
-                        style: TextStyle(
+                      child: Text(
+                        _formatSessionDate(appState.currentDateTime),
+                        style: const TextStyle(
                           color: AppTheme.textGrey,
                           fontSize: 11,
                           fontWeight: FontWeight.w500,
@@ -841,6 +1002,8 @@ class _ChatScreenState extends State<ChatScreen> {
                 Navigator.of(context).push(
                   MaterialPageRoute(builder: (_) => const ChatHistoryScreen()),
                 );
+              } else if (val == 'consent') {
+                _showConsentDialog(appState);
               } else if (val == 'about') {
                 _showAboutDialog();
               }
@@ -879,6 +1042,27 @@ class _ChatScreenState extends State<ChatScreen> {
                     SizedBox(width: 10),
                     Text('Clear Current Screen',
                         style: TextStyle(color: Colors.white, fontSize: 13)),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'consent',
+                child: Row(
+                  children: [
+                    Icon(
+                      appState.userConsentedToDataAnalysis
+                          ? Icons.verified_user_rounded
+                          : Icons.privacy_tip_outlined,
+                      color: AppTheme.primaryMint,
+                      size: 18,
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      appState.userConsentedToDataAnalysis
+                          ? 'AI Data Consent (On)'
+                          : 'AI Data Consent (Off)',
+                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                    ),
                   ],
                 ),
               ),
@@ -1107,7 +1291,7 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
         const SizedBox(height: 12),
 
-        // 2x2 Grid of Cards matching reference image
+        // 2x2 Grid of four distinct quick questions
         Row(
           children: [
             Expanded(
@@ -1131,7 +1315,29 @@ class _ChatScreenState extends State<ChatScreen> {
           ],
         ),
         const SizedBox(height: 10),
-// Removed second row of extra suggestion cards – only the approved 2x2 grid remains.
+        Row(
+          children: [
+            Expanded(
+              child: _buildSuggestionCard(
+                icon: Icons.account_balance_wallet_rounded,
+                iconColor: AppTheme.accentCyan,
+                title: 'How much budget\ndo I have left?',
+                onTap: () =>
+                    _sendMessage('How much budget do I have left?', appState),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _buildSuggestionCard(
+                icon: Icons.calendar_today_rounded,
+                iconColor: AppTheme.accentPurple,
+                title: 'How much did I\nspend today?',
+                onTap: () =>
+                    _sendMessage('How much did I spend today?', appState),
+              ),
+            ),
+          ],
+        ),
       ],
     );
   }
@@ -1421,16 +1627,16 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ),
 
-                // Contextual Action Buttons (Section 7)
+                // Contextual Action Buttons (deduplicated cleanly)
                 if (message.actionButtons != null &&
                     message.actionButtons!.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 8,
                     runSpacing: 6,
-                    children: message.actionButtons!.map((action) {
-                      return _buildContextualActionChip(action, appState);
-                    }).toList(),
+                    children: _dedupeActionButtons(message.actionButtons!)
+                        .map((action) => _buildContextualActionChip(action, appState))
+                        .toList(),
                   ),
                 ],
 
@@ -1544,13 +1750,27 @@ class _ChatScreenState extends State<ChatScreen> {
       onPressed: () {
         if (label == 'Retry Connection' || label == 'Retry') {
           appState.regenerateLastResponse();
+        } else if (label == 'Add an expense') {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) =>
+                  const AddTransactionScreen(initialType: TransactionType.expense),
+            ),
+          );
+        } else if (label == 'Add income') {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) =>
+                  const AddTransactionScreen(initialType: TransactionType.income),
+            ),
+          );
         } else if (label == 'Create Savings Plan' || label == 'Create Savings Goal') {
           _showCreateSavingsPlanDialog(appState);
         } else if (label == 'Set Category Budget' || label == 'Monthly Budget Suggestion') {
           _showSetBudgetDialog(appState);
         } else if (label == 'Grant Permission & Analyze') {
-          appState.setConsentForAnalysis(true);
-          _sendMessage('Review my spending this month', appState);
+          appState.grantConsentAndReanalyze();
+          _scrollToBottom();
         } else {
           _sendMessage(label, appState);
         }
@@ -1986,7 +2206,7 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(),
-              onPressed: _showAttachmentSheet,
+              onPressed: () => _showAttachmentSheet(appState),
             ),
             const SizedBox(width: 8),
 

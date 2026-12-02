@@ -848,6 +848,31 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
                         style: const TextStyle(
                             color: Color(0xFF556980), fontSize: 12),
                       ),
+                      if (isCurrentMonth) ...[
+                        const SizedBox(height: 18),
+                        ElevatedButton.icon(
+                          onPressed: () => _openAddOrEditBudgetDialog(
+                            targetYear: selectedYear,
+                            targetMonth: selectedMonth,
+                          ),
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text(
+                            'Create First Budget',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.primaryMint,
+                            foregroundColor: AppTheme.bgDark,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 18,
+                              vertical: 10,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 )

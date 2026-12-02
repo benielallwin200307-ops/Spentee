@@ -1277,7 +1277,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                             const SizedBox(width: 5),
                             Flexible(
                               child: Text(
-                                'AI Insight • Hiro',
+                                'AI Insight • Spentee AI',
                                 style: TextStyle(
                                   color: theme.primaryAccent,
                                   fontSize: 11.5,

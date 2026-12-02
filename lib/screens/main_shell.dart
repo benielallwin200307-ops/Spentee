@@ -28,6 +28,7 @@ class _MainShellState extends State<MainShell> {
     _currentIndex = widget.initialIndex;
     // Request Android 13+ POST_NOTIFICATIONS permission after first frame.
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       NotificationService.instance.requestPermission();
     });
   }

@@ -540,7 +540,7 @@ class FinancialIntelligenceEngine {
         actionButtons: [
           'Add an expense',
           'Add income',
-          'What can Hiro do?',
+          'What can Spentee AI do?',
         ],
       );
     }
@@ -634,7 +634,7 @@ class FinancialIntelligenceEngine {
         actionButtons: [
           'Add an expense',
           'Add income',
-          'What can Hiro do?',
+          'What can Spentee AI do?',
         ],
       );
     }
@@ -720,7 +720,7 @@ class FinancialIntelligenceEngine {
         actionButtons: [
           'Add an expense',
           'Add income',
-          'What can Hiro do?',
+          'What can Spentee AI do?',
         ],
       );
     }
@@ -814,7 +814,7 @@ class FinancialIntelligenceEngine {
         actionButtons: [
           'Add an expense',
           'Add income',
-          'What can Hiro do?',
+          'What can Spentee AI do?',
         ],
       );
     }
@@ -974,7 +974,7 @@ class FinancialIntelligenceEngine {
         actionButtons: [
           'Add an expense',
           'Add income',
-          'What can Hiro do?',
+          'What can Spentee AI do?',
         ],
       );
     }
@@ -1081,6 +1081,43 @@ class FinancialIntelligenceEngine {
   }) {
     final now = referenceDate ?? DateTime.now();
     final q = query.trim().toLowerCase();
+
+    // ── 0.0 Capabilities / General Savings Tips (100% deterministic offline) ─
+    if (q.contains('what can spentee') ||
+        q.contains('what can hiro') ||
+        q.contains('what can you do') ||
+        q == 'hi' ||
+        q == 'hello' ||
+        q == 'hey') {
+      return const FinancialEngineResponse(
+        text: '💚 **What Spentee AI Can Do:**\n\n'
+            '• **Spending & Income Summaries:** Ask "How much did I spend today?" or "Monthly financial summary".\n'
+            '• **Budget Tracking:** Check remaining category budgets or create a monthly category cap.\n'
+            '• **Savings Plans & Goals:** Ask "How can I save ₹1,000 this month?" for an educational budget-trimming breakdown.\n'
+            '• **Lend & Repay + Roasts:** Check who owes you money or ask "Roast me" for playful accountability.\n'
+            '• **Financial Literacy:** Ask about SIPs, ETFs, compound interest, inflation, or emergency funds.',
+        actionButtons: [
+          'How much did I spend this month?',
+          'Where did most of my money go?',
+          'How much budget do I have left?',
+        ],
+      );
+    }
+
+    if (q.contains('general savings tips')) {
+      return FinancialEngineResponse(
+        text: '💡 **General Savings Guidelines:**\n\n'
+            '1. **Track Discretionary Wants:** Review dining delivery, impulse shopping, and unused subscriptions before adjusting essentials.\n'
+            '2. **72-Hour Pause Rule:** Wait 72 hours before non-essential purchases above ₹1,000.\n'
+            '3. **Pay Yourself First:** Set aside a realistic fixed monthly target into an emergency buffer right after income arrives.\n\n'
+            '⚠️ *${AppConfig.financialDisclaimer}*',
+        actionButtons: const [
+          'How can I save ₹800 this month?',
+          'What is an emergency fund?',
+          'Set Category Budget',
+        ],
+      );
+    }
 
     // ── 0. Roast Requests ("Roast me", "Roast my spending") ────────────────
     if (_matchesRoastQuery(q)) {
@@ -2931,8 +2968,17 @@ class FinancialIntelligenceEngine {
       String q, List<Transaction> transactions, DateTime now) {
     final yearMatch = RegExp(r'\b(19\d\d|20\d\d)\b').firstMatch(q);
     if (yearMatch != null) {
+      final before = q.substring(0, yearMatch.start).trimRight();
+      final isCurrencyAmount = before.endsWith('₹') ||
+          before.endsWith('rs') ||
+          before.endsWith('rs.') ||
+          before.endsWith('inr') ||
+          before.endsWith('save') ||
+          before.endsWith('rupees');
       final year = int.tryParse(yearMatch.group(1)!);
-      if (year != null && (year < 2024 || year > now.year + 1)) {
+      if (!isCurrencyAmount &&
+          year != null &&
+          (year < 2024 || year > now.year + 1)) {
         return FinancialEngineResponse(
           text: '🔍 **Missing Historical Data for $year:**\n\n'
               'I searched your local transaction records, but no entries were found for the year $year. '
