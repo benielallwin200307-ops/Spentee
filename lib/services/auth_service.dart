@@ -1,6 +1,9 @@
+import 'dart:convert';
+import 'dart:io';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import '../config/backend_config.dart';
 
 /// Centralized Firebase Authentication and Google Sign-In service
 /// utilizing Android Credential Manager.
@@ -15,6 +18,75 @@ class AuthService {
       '46636408233-epfqboouuh20ucfnnfppm8ih45q0oem0.apps.googleusercontent.com';
 
   bool _initialized = false;
+  bool _lastInitialVerificationEmailFailed = false;
+
+  /// True if the most recent email/password sign-up failed to dispatch its
+  /// initial verification email so the UI can warn the user to tap Resend.
+  bool get lastInitialVerificationEmailFailed =>
+      _lastInitialVerificationEmailFailed;
+
+  @visibleForTesting
+  Future<bool> Function({
+    required String type,
+    required String email,
+    String? displayName,
+    String? idToken,
+  })? testBrandedEmailHandler;
+
+  Future<bool> _trySendBrandedAuthEmail({
+    required String type,
+    required String email,
+    String? displayName,
+    String? idToken,
+  }) async {
+    if (testBrandedEmailHandler != null) {
+      return await testBrandedEmailHandler!(
+        type: type,
+        email: email,
+        displayName: displayName,
+        idToken: idToken,
+      );
+    }
+
+    final url = BackendConfig.getConfiguredAuthEmailUrl();
+    if (url.isEmpty || !BackendConfig.isValidForCurrentBuild(url)) {
+      return false;
+    }
+
+    HttpClient? client;
+    try {
+      client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+      final req = await client.postUrl(Uri.parse(url));
+      req.headers.contentType = ContentType.json;
+      if (idToken != null && idToken.isNotEmpty) {
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $idToken');
+      }
+      req.write(jsonEncode({
+        'type': type,
+        'email': email.trim().toLowerCase(),
+        if (displayName != null && displayName.trim().isNotEmpty)
+          'displayName': displayName.trim(),
+      }));
+      final resp = await req.close().timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) {
+        return true;
+      }
+      if (resp.statusCode == 429) {
+        throw FirebaseAuthException(
+          code: 'too-many-requests',
+          message: 'Too many verification requests. Please wait a moment and try again.',
+        );
+      }
+      return false;
+    } on FirebaseAuthException {
+      rethrow;
+    } catch (e) {
+      debugPrint('Branded auth email endpoint unavailable, using Firebase fallback: $e');
+      return false;
+    } finally {
+      client?.close();
+    }
+  }
 
   /// Initialize Google Sign-In with Android Credential Manager support.
   Future<void> init() async {
@@ -103,19 +175,33 @@ class AuthService {
     required String password,
     required String fullName,
   }) async {
+    _lastInitialVerificationEmailFailed = false;
+    final cleanEmail = email.trim().toLowerCase();
+    final cleanName = fullName.trim();
     final credential = await _auth.createUserWithEmailAndPassword(
-      email: email.trim().toLowerCase(),
+      email: cleanEmail,
       password: password,
     );
 
     final createdUser = credential.user;
     if (createdUser != null) {
-      if (fullName.trim().isNotEmpty) {
-        await createdUser.updateDisplayName(fullName.trim());
+      if (cleanName.isNotEmpty) {
+        await createdUser.updateDisplayName(cleanName);
       }
       try {
-        await createdUser.sendEmailVerification();
+        final token = await createdUser.getIdToken();
+        final sentBranded = await _trySendBrandedAuthEmail(
+          type: 'verification',
+          email: createdUser.email ?? cleanEmail,
+          displayName: cleanName.isNotEmpty ? cleanName : createdUser.displayName,
+          idToken: token,
+        );
+        if (!sentBranded) {
+          await createdUser.sendEmailVerification();
+        }
+        _lastInitialVerificationEmailFailed = false;
       } catch (e) {
+        _lastInitialVerificationEmailFailed = true;
         debugPrint('Initial verification email send warning: $e');
       }
       await createdUser.reload();
@@ -133,15 +219,34 @@ class AuthService {
         message: 'No signed-in account found.',
       );
     }
-    await user.sendEmailVerification();
+    final token = await user.getIdToken();
+    final sentBranded = await _trySendBrandedAuthEmail(
+      type: 'verification',
+      email: user.email ?? '',
+      displayName: user.displayName,
+      idToken: token,
+    );
+    if (!sentBranded) {
+      await user.sendEmailVerification();
+    }
+    _lastInitialVerificationEmailFailed = false;
   }
 
-  /// Reloads the Firebase user profile and returns the latest verification state.
+  /// Reloads the Firebase user profile, refreshes the ID token once verified,
+  /// and returns the latest verification state.
   Future<bool> reloadAndCheckEmailVerified() async {
     final user = currentUser;
     if (user == null) return false;
     await user.reload();
-    return _auth.currentUser?.emailVerified ?? false;
+    final verified = _auth.currentUser?.emailVerified ?? false;
+    if (verified) {
+      try {
+        await _auth.currentUser?.getIdToken(true);
+      } catch (e) {
+        debugPrint('Token refresh after verification warning: $e');
+      }
+    }
+    return verified;
   }
 
   /// Sign in existing user with email and password.
@@ -242,9 +347,17 @@ class AuthService {
     }
   }
 
-  /// Send password reset email.
+  /// Send password reset email (uses branded template endpoint when configured,
+  /// otherwise falls back transparently to Firebase Authentication).
   Future<void> sendPasswordReset(String email) async {
-    await _auth.sendPasswordResetEmail(email: email.trim().toLowerCase());
+    final cleanEmail = email.trim().toLowerCase();
+    final sentBranded = await _trySendBrandedAuthEmail(
+      type: 'password_reset',
+      email: cleanEmail,
+    );
+    if (!sentBranded) {
+      await _auth.sendPasswordResetEmail(email: cleanEmail);
+    }
   }
 
   /// Sign out from both Firebase and Google.
@@ -413,6 +526,10 @@ class AuthService {
           return 'Network error. Please check your internet connection.';
         case 'too-many-requests':
           return 'Too many attempts. Please try again later.';
+        case 'expired-action-code':
+          return 'This verification or reset link has expired. Please request a fresh email.';
+        case 'invalid-action-code':
+          return 'This verification or reset link is invalid or already used. Please request a fresh email.';
         case 'channel-error':
           return 'Please fill in all required fields.';
         case 'requires-recent-login':

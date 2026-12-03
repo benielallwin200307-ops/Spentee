@@ -155,6 +155,169 @@ class AppState extends ChangeNotifier {
     '2SQElZNM3vaItUjEssRvtGZhv3m1',
   };
 
+  // ─── First-Time App Guided Tour State & Per-User Persistence ─────────────
+  bool _hasCompletedAppTour = false;
+  int _appTourResumeStep = 0;
+  bool _hasCompletedOnboarding = false;
+  bool _tourReplayRequested = false;
+
+  bool get hasCompletedAppTour => _hasCompletedAppTour;
+  int get appTourResumeStep => _appTourResumeStep;
+  bool get hasCompletedOnboarding => _hasCompletedOnboarding;
+  bool get hasPendingAppTourReplay => _tourReplayRequested;
+
+  /// True when an authenticated, verified user who completed normal onboarding
+  /// has not yet finished or skipped the interactive walkthrough.
+  bool get shouldShowInitialAppTour =>
+      _isAuthenticated &&
+      !requiresEmailVerification &&
+      _hasCompletedOnboarding &&
+      !_hasCompletedAppTour;
+
+  @visibleForTesting
+  void setOnboardingCompletedForTesting(bool completed) {
+    _hasCompletedOnboarding = completed;
+    if (_userUid.isNotEmpty) {
+      final existing = _userProfiles[_userUid] is Map
+          ? Map<String, dynamic>.from(_userProfiles[_userUid])
+          : <String, dynamic>{};
+      existing['hasCompletedOnboarding'] = completed;
+      _userProfiles[_userUid] = existing;
+    }
+    notifyListeners();
+  }
+
+  /// Records that normal onboarding has completed for the current user/session.
+  Future<void> markOnboardingCompleted() async {
+    _hasCompletedOnboarding = true;
+    if (_userUid.isNotEmpty) {
+      final existing = _userProfiles[_userUid] is Map
+          ? Map<String, dynamic>.from(_userProfiles[_userUid])
+          : <String, dynamic>{};
+      existing['hasCompletedOnboarding'] = true;
+      _userProfiles[_userUid] = existing;
+    }
+    await saveAppTourToStorage();
+    await saveToStorage();
+  }
+
+  /// Persists the active tour step index so interrupted sessions can resume
+  /// cleanly without resetting user progress or triggering duplicate overlays.
+  Future<void> saveAppTourProgress(
+    int stepIndex, {
+    bool forcePersist = false,
+  }) async {
+    final clamped = stepIndex.clamp(0, 6);
+    if (!forcePersist && _appTourResumeStep == clamped) return;
+    _appTourResumeStep = clamped;
+    await saveAppTourToStorage();
+  }
+
+  /// Marks the interactive guided tour completed (via Finish or Skip Tour)
+  /// cleanly per user account so it never auto-reappears.
+  Future<void> completeAppTour() async {
+    _hasCompletedAppTour = true;
+    _appTourResumeStep = 0;
+    if (_userUid.isNotEmpty) {
+      final existing = _userProfiles[_userUid] is Map
+          ? Map<String, dynamic>.from(_userProfiles[_userUid])
+          : <String, dynamic>{};
+      existing['hasCompletedAppTour'] = true;
+      existing['hasCompletedOnboarding'] = _hasCompletedOnboarding;
+      _userProfiles[_userUid] = existing;
+    }
+    notifyListeners();
+    await saveAppTourToStorage();
+    await saveToStorage();
+  }
+
+  /// Requests an on-demand tour replay from Settings / Help & Support without
+  /// modifying onboarding, language, transactions, budgets, or account settings.
+  void requestAppTourReplay() {
+    _tourReplayRequested = true;
+    notifyListeners();
+  }
+
+  /// Consumes a pending replay request once MainShell begins playing the tour.
+  bool consumeAppTourReplayRequest() {
+    if (!_tourReplayRequested) return false;
+    _tourReplayRequested = false;
+    return true;
+  }
+
+  Future<File?> _getAppTourFile() async {
+    try {
+      final dir = await _getAppStorageDirectory();
+      if (dir == null) return null;
+      if (_userUid.isNotEmpty) {
+        return File('${dir.path}/spentee_app_tour_$_userUid.json');
+      }
+      return File('${dir.path}/spentee_app_tour_guest.json');
+    } catch (e) {
+      debugPrint('App tour storage lookup error: $e');
+      return null;
+    }
+  }
+
+  Future<void> saveAppTourToStorage() async {
+    try {
+      final file = await _getAppTourFile();
+      if (file == null) return;
+      final payload = jsonEncode({
+        'hasCompletedAppTour': _hasCompletedAppTour,
+        'appTourResumeStep': _appTourResumeStep,
+        'hasCompletedOnboarding': _hasCompletedOnboarding,
+      });
+      if (!file.parent.existsSync()) {
+        file.parent.createSync(recursive: true);
+      }
+      file.writeAsStringSync(payload, flush: true);
+    } catch (e) {
+      debugPrint('Error saving app tour state: $e');
+    }
+  }
+
+  Future<void> loadAppTourFromStorage() async {
+    try {
+      _hasCompletedAppTour = false;
+      _appTourResumeStep = 0;
+      final file = await _getAppTourFile();
+      if (file != null && await file.exists()) {
+        final content = await file.readAsString();
+        if (content.trim().isNotEmpty) {
+          final data = jsonDecode(content);
+          if (data is Map<String, dynamic>) {
+            if (data['hasCompletedAppTour'] is bool) {
+              _hasCompletedAppTour = data['hasCompletedAppTour'] as bool;
+            }
+            if (data['appTourResumeStep'] is int) {
+              _appTourResumeStep =
+                  (data['appTourResumeStep'] as int).clamp(0, 6);
+            }
+            if (data['hasCompletedOnboarding'] is bool &&
+                data['hasCompletedOnboarding'] == true) {
+              _hasCompletedOnboarding = true;
+            }
+          }
+        }
+      }
+      if (_userUid.isNotEmpty && _userProfiles[_userUid] is Map) {
+        final profileMap = _userProfiles[_userUid] as Map;
+        if (profileMap['hasCompletedAppTour'] == true) {
+          _hasCompletedAppTour = true;
+        }
+        if (profileMap['hasCompletedOnboarding'] == true) {
+          _hasCompletedOnboarding = true;
+        }
+      }
+      if (_hasCompletedAppTour) {
+        _appTourResumeStep = 0;
+      }
+    } catch (e) {
+      debugPrint('Error loading app tour state: $e');
+    }
+  }
+
   AppState() {
     // Listen to Firebase auth state changes to keep session synchronized
     try {
@@ -168,6 +331,10 @@ class AppState extends ChangeNotifier {
           _balance = 0.0;
           _budgets.clear();
           _initializedBudgetMonths.clear();
+          _viewedBudgetSummaryMonths.clear();
+          _hasCompletedAppTour = false;
+          _appTourResumeStep = 0;
+          _tourReplayRequested = false;
           _savingsGoals.clear();
           _debts.clear();
           _resetCategoriesToDefaults();
@@ -190,12 +357,17 @@ class AppState extends ChangeNotifier {
             _userGender = _selectedMascot;
           }
           if (isDifferentUser) {
+            _viewedBudgetSummaryMonths.clear();
+            _hasCompletedAppTour = false;
+            _appTourResumeStep = 0;
+            _tourReplayRequested = false;
             _resetCategoriesToDefaults();
             if (!_requiresEmailVerification) {
               await _promoteOfflineData(user.uid);
             }
             await loadTransactionsFromStorage();
             await loadBudgetsFromStorage();
+            await loadAppTourFromStorage();
             await loadSavingsGoalsFromStorage();
             await loadDebtsFromStorage();
             await loadCategoriesFromStorage();
@@ -493,6 +665,42 @@ class AppState extends ChangeNotifier {
         _userName = profileData['userName'];
         changed = true;
       }
+      if (profileData['viewedBudgetSummaryMonths'] is List) {
+        bool addedRemote = false;
+        for (final item in (profileData['viewedBudgetSummaryMonths'] as List)) {
+          final key = item.toString().trim();
+          if (key.isNotEmpty && _viewedBudgetSummaryMonths.add(key)) {
+            addedRemote = true;
+          }
+        }
+        if (addedRemote) {
+          if (_userUid.isNotEmpty) {
+            final existing = _userProfiles[_userUid] is Map
+                ? Map<String, dynamic>.from(_userProfiles[_userUid])
+                : <String, dynamic>{};
+            existing['viewedBudgetSummaryMonths'] =
+                (_viewedBudgetSummaryMonths.toList()..sort());
+            _userProfiles[_userUid] = existing;
+          }
+          saveBudgetCyclesToStorage();
+          saveToStorage();
+          changed = true;
+        }
+      }
+      if (profileData['hasCompletedAppTour'] == true && !_hasCompletedAppTour) {
+        _hasCompletedAppTour = true;
+        _appTourResumeStep = 0;
+        if (_userUid.isNotEmpty) {
+          final existing = _userProfiles[_userUid] is Map
+              ? Map<String, dynamic>.from(_userProfiles[_userUid])
+              : <String, dynamic>{};
+          existing['hasCompletedAppTour'] = true;
+          _userProfiles[_userUid] = existing;
+        }
+        saveAppTourToStorage();
+        saveToStorage();
+        changed = true;
+      }
       if (profileData['openingBalance'] is num) {
         final remoteOpening = (profileData['openingBalance'] as num).toDouble();
         final remoteUpdatedAtStr = profileData['openingBalanceUpdatedAt'] as String?;
@@ -551,6 +759,8 @@ class AppState extends ChangeNotifier {
           'selectedLanguage': _selectedLanguage,
           'displayTheme': _displayTheme,
           'notificationTime': _notificationTime,
+          'viewedBudgetSummaryMonths':
+              (_viewedBudgetSummaryMonths.toList()..sort()),
           if (_openingBalanceUpdatedAt != null) ...{
             'openingBalance': _openingBalance,
             'openingBalanceUpdatedAt': _openingBalanceUpdatedAt!.toIso8601String(),
@@ -624,7 +834,16 @@ class AppState extends ChangeNotifier {
     required String email,
     String gender = 'default',
     String? uid,
+    bool emailVerificationPending = false,
+    bool? onboardingCompleted,
   }) async {
+    final bool verificationPending =
+        emailVerificationPending ||
+        AuthService.instance.isCurrentUserVerificationPending;
+    _requiresEmailVerification = verificationPending;
+    if (onboardingCompleted != null) {
+      _hasCompletedOnboarding = onboardingCompleted;
+    }
     _userName = name;
     _userEmail = email;
     _userGender = gender;
@@ -633,8 +852,14 @@ class AppState extends ChangeNotifier {
     final targetUid = uid ?? _userUid;
     if (targetUid.isNotEmpty) {
       if (targetUid != _userUid) {
+        _viewedBudgetSummaryMonths.clear();
+        _hasCompletedAppTour = false;
+        _appTourResumeStep = 0;
+        _tourReplayRequested = false;
         _resetCategoriesToDefaults();
-        await _promoteOfflineData(targetUid);
+        if (!verificationPending) {
+          await _promoteOfflineData(targetUid);
+        }
       }
       _userUid = targetUid;
       final existing = _userProfiles[targetUid] is Map
@@ -644,18 +869,27 @@ class AppState extends ChangeNotifier {
       existing['userEmail'] = email;
       existing['selectedMascot'] = gender;
       existing['userGender'] = gender;
+      if (_hasCompletedOnboarding) {
+        existing['hasCompletedOnboarding'] = true;
+      }
       _userProfiles[targetUid] = existing;
     }
     await loadTransactionsFromStorage();
     await loadBudgetsFromStorage();
+    await loadAppTourFromStorage();
     await loadSavingsGoalsFromStorage();
     await loadDebtsFromStorage();
     await loadCategoriesFromStorage();
     await ensureMonthlyBudgetsInitialized();
+    if (_hasCompletedOnboarding) {
+      await saveAppTourToStorage();
+    }
     refreshRoast();
     notifyListeners();
     await saveToStorage();
-    _initSync();
+    if (!verificationPending) {
+      _initSync();
+    }
   }
 
   Future<void> updateUserName(String newName) async {
@@ -703,6 +937,10 @@ class AppState extends ChangeNotifier {
     _balance = 0.0;
     _budgets.clear();
     _initializedBudgetMonths.clear();
+    _viewedBudgetSummaryMonths.clear();
+    _hasCompletedAppTour = false;
+    _appTourResumeStep = 0;
+    _tourReplayRequested = false;
     _savingsGoals.clear();
     _debts.clear();
     _chatMessages.clear();
@@ -778,6 +1016,11 @@ class AppState extends ChangeNotifier {
     _balance = 0.0;
     _budgets.clear();
     _initializedBudgetMonths.clear();
+    _viewedBudgetSummaryMonths.clear();
+    _hasCompletedAppTour = false;
+    _appTourResumeStep = 0;
+    _hasCompletedOnboarding = false;
+    _tourReplayRequested = false;
     _savingsGoals.clear();
     _debts.clear();
     _chatMessages.clear();
@@ -808,6 +1051,8 @@ class AppState extends ChangeNotifier {
         'spentee_budgets_$uid.json.bak',
         'spentee_budget_cycles_$uid.json',
         'spentee_budget_cycles_$uid.json.bak',
+        'spentee_app_tour_$uid.json',
+        'spentee_app_tour_$uid.json.bak',
         'spentee_savings_goals_$uid.json',
         'spentee_savings_goals_$uid.json.bak',
         'spentee_debts_$uid.json',
@@ -880,6 +1125,7 @@ class AppState extends ChangeNotifier {
         'recentRoastIds': _recentRoastIds,
         'roastIntensity': _roastIntensity.name,
         'userConsentedToDataAnalysis': _userConsentedToDataAnalysis,
+        'hasCompletedOnboarding': _hasCompletedOnboarding,
       };
       await file.writeAsString(jsonEncode(data));
 
@@ -892,6 +1138,9 @@ class AppState extends ChangeNotifier {
           'selectedLanguage': _selectedLanguage,
           'displayTheme': _displayTheme,
           'notificationTime': _notificationTime,
+          'viewedBudgetSummaryMonths':
+              (_viewedBudgetSummaryMonths.toList()..sort()),
+          'hasCompletedAppTour': _hasCompletedAppTour,
           if (_openingBalanceUpdatedAt != null) ...{
             'openingBalance': _openingBalance,
             'openingBalanceUpdatedAt': _openingBalanceUpdatedAt!.toIso8601String(),
@@ -974,6 +1223,9 @@ class AppState extends ChangeNotifier {
             _userConsentedToDataAnalysis =
                 data['userConsentedToDataAnalysis'] as bool;
           }
+          if (data['hasCompletedOnboarding'] is bool) {
+            _hasCompletedOnboarding = data['hasCompletedOnboarding'] as bool;
+          }
         }
       }
 
@@ -1029,6 +1281,7 @@ class AppState extends ChangeNotifier {
       await loadChatSessionsFromDisk();
       await loadTransactionsFromStorage();
       await loadBudgetsFromStorage();
+      await loadAppTourFromStorage();
       await loadSavingsGoalsFromStorage();
       await loadDebtsFromStorage();
       await loadCategoriesFromStorage();
@@ -1219,6 +1472,7 @@ class AppState extends ChangeNotifier {
         await _getTransactionsFile(),
         await _getBudgetsFile(),
         await _getBudgetCyclesFile(),
+        await _getAppTourFile(),
         await _getSavingsGoalsFile(),
         await _getDebtsFile(),
         await _getCategoriesFile(),
@@ -1248,6 +1502,7 @@ class AppState extends ChangeNotifier {
       final newTxFile = File('${dir.path}/spentee_transactions_$newUid.json');
       final newBudgetFile = File('${dir.path}/spentee_budgets_$newUid.json');
       final newBudgetCyclesFile = File('${dir.path}/spentee_budget_cycles_$newUid.json');
+      final newAppTourFile = File('${dir.path}/spentee_app_tour_$newUid.json');
       final newDebtFile = File('${dir.path}/spentee_debts_$newUid.json');
       final newGoalFile = File('${dir.path}/spentee_savings_goals_$newUid.json');
       final newCatFile = File('${dir.path}/spentee_categories_$newUid.json');
@@ -1277,6 +1532,10 @@ class AppState extends ChangeNotifier {
         final srcBudgetCycles = File('${dir.path}/spentee_budget_cycles_$sourceUid.json');
         if (await srcBudgetCycles.exists() && !await newBudgetCyclesFile.exists()) {
           await srcBudgetCycles.copy(newBudgetCyclesFile.path);
+        }
+        final srcAppTour = File('${dir.path}/spentee_app_tour_$sourceUid.json');
+        if (await srcAppTour.exists() && !await newAppTourFile.exists()) {
+          await srcAppTour.copy(newAppTourFile.path);
         }
         final srcDebt = File('${dir.path}/spentee_debts_$sourceUid.json');
         if (await srcDebt.exists() && !await newDebtFile.exists()) {
@@ -1829,8 +2088,37 @@ class AppState extends ChangeNotifier {
   // ─── Budgets State, Monthly Cycle Rollover & Persistence ──────────────────
   final List<Budget> _budgets = [];
   final Set<String> _initializedBudgetMonths = {};
+  final Set<String> _viewedBudgetSummaryMonths = {};
 
   List<Budget> get budgets => List.unmodifiable(_budgets);
+  Set<String> get viewedBudgetSummaryMonths =>
+      Set.unmodifiable(_viewedBudgetSummaryMonths);
+
+  /// Whether the active user has already viewed the Home budget summary card
+  /// for [year]/[month].
+  bool hasViewedBudgetSummary(int year, int month) =>
+      _viewedBudgetSummaryMonths.contains(Budget.monthKey(year, month));
+
+  /// Marks the monthly budget summary for [year]/[month] as viewed for the
+  /// active user, persisting across restarts and logins without affecting
+  /// Budget section visibility or financial data.
+  Future<void> markBudgetSummaryViewed(int year, int month) async {
+    final key = Budget.monthKey(year, month);
+    final added = _viewedBudgetSummaryMonths.add(key);
+    if (_userUid.isNotEmpty) {
+      final existing = _userProfiles[_userUid] is Map
+          ? Map<String, dynamic>.from(_userProfiles[_userUid])
+          : <String, dynamic>{};
+      existing['viewedBudgetSummaryMonths'] =
+          (_viewedBudgetSummaryMonths.toList()..sort());
+      _userProfiles[_userUid] = existing;
+    }
+    if (added) {
+      notifyListeners();
+    }
+    await saveBudgetCyclesToStorage();
+    await saveToStorage();
+  }
 
   /// Active budgets strictly scoped to [year] and [month].
   List<Budget> budgetsForMonth(int year, int month) {
@@ -1932,7 +2220,11 @@ class AppState extends ChangeNotifier {
       final file = await _getBudgetCyclesFile();
       if (file == null) return;
       final sorted = _initializedBudgetMonths.toList()..sort();
-      await file.writeAsString(jsonEncode({'initializedMonths': sorted}));
+      final sortedViewed = _viewedBudgetSummaryMonths.toList()..sort();
+      await file.writeAsString(jsonEncode({
+        'initializedMonths': sorted,
+        'viewedBudgetSummaryMonths': sortedViewed,
+      }));
     } catch (e) {
       debugPrint('Error saving budget cycles to storage: $e');
     }
@@ -1941,16 +2233,35 @@ class AppState extends ChangeNotifier {
   Future<void> loadBudgetCyclesFromStorage() async {
     try {
       _initializedBudgetMonths.clear();
+      _viewedBudgetSummaryMonths.clear();
       final file = await _getBudgetCyclesFile();
       if (file != null && await file.exists()) {
         final content = await file.readAsString();
         if (content.trim().isNotEmpty) {
           final data = jsonDecode(content);
-          if (data is Map<String, dynamic> && data['initializedMonths'] is List) {
-            for (final item in (data['initializedMonths'] as List)) {
-              final key = item.toString().trim();
-              if (key.isNotEmpty) _initializedBudgetMonths.add(key);
+          if (data is Map<String, dynamic>) {
+            if (data['initializedMonths'] is List) {
+              for (final item in (data['initializedMonths'] as List)) {
+                final key = item.toString().trim();
+                if (key.isNotEmpty) _initializedBudgetMonths.add(key);
+              }
             }
+            if (data['viewedBudgetSummaryMonths'] is List) {
+              for (final item in (data['viewedBudgetSummaryMonths'] as List)) {
+                final key = item.toString().trim();
+                if (key.isNotEmpty) _viewedBudgetSummaryMonths.add(key);
+              }
+            }
+          }
+        }
+      }
+      if (_userUid.isNotEmpty && _userProfiles[_userUid] is Map) {
+        final profileViewed =
+            _userProfiles[_userUid]['viewedBudgetSummaryMonths'];
+        if (profileViewed is List) {
+          for (final item in profileViewed) {
+            final key = item.toString().trim();
+            if (key.isNotEmpty) _viewedBudgetSummaryMonths.add(key);
           }
         }
       }
@@ -3668,5 +3979,9 @@ class AppStateScope extends InheritedNotifier<AppState> {
 
   static AppState of(BuildContext context) {
     return context.dependOnInheritedWidgetOfExactType<AppStateScope>()!.notifier!;
+  }
+
+  static AppState? maybeOf(BuildContext context) {
+    return context.dependOnInheritedWidgetOfExactType<AppStateScope>()?.notifier;
   }
 }

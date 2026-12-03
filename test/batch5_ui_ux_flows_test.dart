@@ -47,7 +47,7 @@ void main() {
   }
 
   group('Batch 5 – UI/UX & User-Flow Polish', () {
-    testWidgets('Onboarding shows Skip on initial slides and clarifies language step', (tester) async {
+    testWidgets('Onboarding shows Skip overlay on initial slides, keeps original layout, and selects all 6 languages cleanly', (tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -65,7 +65,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Step 0 shows Skip -> Next to Step 1 -> Next to Step 2
+      // Step 0 shows Skip overlay -> Next to Step 1 -> Next to Step 2
       expect(find.text('Skip'), findsOneWidget);
       await tester.tap(find.text('Next'));
       await tester.pumpAndSettle();
@@ -73,10 +73,17 @@ void main() {
       await tester.tap(find.text('Next'));
       await tester.pumpAndSettle();
 
-      // Step 2 clarifies AI Roast tone without duplicating 'language'
-      expect(find.text('Customizes AI Roast & voice tone'), findsOneWidget);
+      // Step 2 matches original reference (no extra clutter/footer text), all 6 languages visible
       expect(find.text('Skip'), findsNothing);
       expect(find.text('Get Started'), findsOneWidget);
+      for (final lang in ['English', 'Tamil', 'Telugu', 'Hindi', 'Malayalam', 'Kannada']) {
+        expect(find.text(lang), findsOneWidget);
+      }
+
+      // Select Tamil and finish onboarding
+      await tester.tap(find.text('Tamil'));
+      await tester.pumpAndSettle();
+      expect(state.selectedLanguage, 'Tamil');
 
       await tester.tap(find.text('Get Started'));
       await tester.pumpAndSettle();
@@ -93,6 +100,41 @@ void main() {
       await tester.tap(find.text('Skip'));
       await tester.pumpAndSettle();
       expect(find.byType(LoginScreen), findsOneWidget);
+    });
+
+    testWidgets('Onboarding fits all 6 language cards above Get Started without overlap or overflow on 360x740 compact screens', (tester) async {
+      tester.view.physicalSize = const Size(360, 740);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final state = createState(now: DateTime(2026, 12, 2, 10, 0));
+
+      await tester.pumpWidget(
+        AppStateScope(
+          state: state,
+          child: const MaterialApp(home: OnboardingScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Step 0 -> Step 1 -> Step 2 cleanly with no RenderFlex overflow
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      for (final lang in ['English', 'Tamil', 'Telugu', 'Hindi', 'Malayalam', 'Kannada']) {
+        expect(find.text(lang), findsOneWidget);
+      }
+
+      // Ensure last language card stays cleanly above the Get Started button
+      final kannadaBottom = tester.getBottomLeft(find.text('Kannada')).dy;
+      final getStartedTop = tester.getTopLeft(find.text('Get Started')).dy;
+      expect(kannadaBottom, lessThan(getStartedTop));
     });
 
     testWidgets('HomeScreen removes dead Theme Accent modal and toggles balance visibility', (tester) async {

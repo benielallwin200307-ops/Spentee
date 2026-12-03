@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import '../services/app_tour_strings.dart';
 import '../services/auth_service.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
@@ -15,7 +16,16 @@ import '../widgets/spentee_loading.dart';
 
 /// Screen 15 — Spentee Profile & Preferences Screen
 class ProfileScreen extends StatelessWidget {
-  const ProfileScreen({super.key});
+  final GlobalKey? manageBudgetTourKey;
+  final GlobalKey? categoriesTourKey;
+  final VoidCallback? onReplayTour;
+
+  const ProfileScreen({
+    super.key,
+    this.manageBudgetTourKey,
+    this.categoriesTourKey,
+    this.onReplayTour,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -221,6 +231,7 @@ class ProfileScreen extends StatelessWidget {
               _GroupCard(
                 children: [
                   _ProfileOptionTile(
+                    key: manageBudgetTourKey,
                     icon: Icons.account_balance_wallet_rounded,
                     iconBg: const Color(0xFF08332A),
                     iconColor: AppTheme.primaryMint,
@@ -237,6 +248,7 @@ class ProfileScreen extends StatelessWidget {
                   ),
                   const _CardDivider(),
                   _ProfileOptionTile(
+                    key: categoriesTourKey,
                     icon: Icons.category_rounded,
                     iconBg: const Color(0xFF24163E),
                     iconColor: const Color(0xFFA855F7),
@@ -374,6 +386,23 @@ class ProfileScreen extends StatelessWidget {
                           builder: (_) => const HelpSupportScreen(),
                         ),
                       );
+                    },
+                  ),
+                  const _CardDivider(),
+                  _ProfileOptionTile(
+                    key: const ValueKey('profile_replay_tour_tile'),
+                    icon: Icons.explore_rounded,
+                    iconBg: const Color(0xFF072B36),
+                    iconColor: AppTheme.primaryMint,
+                    title: AppTourStrings.replayTitle(appState.selectedLanguage),
+                    subtitle:
+                        AppTourStrings.replaySubtitle(appState.selectedLanguage),
+                    onTap: () {
+                      if (onReplayTour != null) {
+                        onReplayTour!();
+                      } else {
+                        appState.requestAppTourReplay();
+                      }
                     },
                   ),
                   const _CardDivider(),
@@ -1362,6 +1391,7 @@ class _ProfileOptionTile extends StatelessWidget {
   final VoidCallback onTap;
 
   const _ProfileOptionTile({
+    super.key,
     required this.icon,
     required this.iconBg,
     required this.iconColor,

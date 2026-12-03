@@ -245,6 +245,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   // 5. Roast speech bubble overlay for Step 1
                   if (_currentStep == 1)
                     Positioned(
+                      key: const ValueKey('onboarding_roast_bubble'),
                       left: bubbleLeft,
                       top: bubbleTop,
                       width: bubbleWidth,
@@ -262,6 +263,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   // 6. Subtle ambient sparkles for Step 0 only
                   if (_currentStep == 0) ...[
                     Positioned(
+                      key: const ValueKey('onboarding_sparkle_left'),
                       left: screenWidth * 0.11,
                       top: screenHeight * 0.188,
                       child: const SparkleStar(
@@ -271,6 +273,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       ),
                     ),
                     Positioned(
+                      key: const ValueKey('onboarding_sparkle_right'),
                       right: screenWidth * 0.11,
                       top: screenHeight * 0.198,
                       child: const SparkleStar(
@@ -283,48 +286,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
                   // 7. Main content overlaid on the background
                   SafeArea(
+                    key: const ValueKey('onboarding_main_content'),
                     top: false,
                     child: Column(
                       children: [
-                        if (_currentStep < _steps.length - 1)
-                          Padding(
-                            padding: EdgeInsets.only(
-                              top: MediaQuery.paddingOf(context).top + 8,
-                              right: 16,
-                            ),
-                            child: Align(
-                              alignment: Alignment.centerRight,
-                              child: TextButton(
-                                key: const ValueKey('onboarding_skip_button'),
-                                onPressed: _onSkip,
-                                style: TextButton.styleFrom(
-                                  foregroundColor: const Color(0xFFB8CBD8),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 6,
-                                  ),
-                                  backgroundColor:
-                                      const Color(0xFF061E29).withValues(alpha: 0.72),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(20),
-                                    side: const BorderSide(
-                                      color: Color(0xFF1A4658),
-                                    ),
-                                  ),
-                                ),
-                                child: const Text(
-                                  'Skip',
-                                  style: TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
                         // Header & central content in PageView
                         Expanded(
                           child: PageView.builder(
+                            key: const ValueKey('onboarding_page_view'),
                             controller: _pageController,
                             physics: const BouncingScrollPhysics(),
                             itemCount: _steps.length,
@@ -373,21 +342,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         ),
 
                         const SizedBox(height: 24),
-
-                        // Privacy & sync disclosure note
-                        const Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 28),
-                          child: Text(
-                            'Your financial records stay on this device and sync via Firebase when you sign in. Never linked to bank SMS or logins.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: Color(0xFF7E9DA9),
-                              fontSize: 11.5,
-                              height: 1.35,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 14),
 
                         // Next / Continue button with subtle green glow
                         Padding(
@@ -444,6 +398,39 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       ],
                     ),
                   ),
+
+                  // 8. Non-displacing corner Skip button on Steps 0 & 1
+                  if (_currentStep < _steps.length - 1)
+                    Positioned(
+                      top: MediaQuery.paddingOf(context).top + 8,
+                      right: 16,
+                      child: TextButton(
+                        key: const ValueKey('onboarding_skip_button'),
+                        onPressed: _onSkip,
+                        style: TextButton.styleFrom(
+                          foregroundColor: const Color(0xFFB8CBD8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 6,
+                          ),
+                          backgroundColor:
+                              const Color(0xFF061E29).withValues(alpha: 0.72),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(20),
+                            side: const BorderSide(
+                              color: Color(0xFF1A4658),
+                            ),
+                          ),
+                        ),
+                        child: const Text(
+                          'Skip',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               );
             },
@@ -923,88 +910,100 @@ class _LanguageStepView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final topPadding = MediaQuery.paddingOf(context).top;
+    final padding = MediaQuery.paddingOf(context);
+    final topPadding = padding.top;
+    final pageH = math.max(0.0, screenHeight - 116.0 - padding.bottom);
+    final desiredTop = screenHeight * (515.0 / 1024.0);
+    double cardHeight = (screenHeight * 0.048).clamp(40.0, 46.0);
+    double cardSpacing = (screenHeight * 0.007).clamp(4.0, 7.0);
+    double listTop = desiredTop;
 
-    // Responsive card dimensions to fit 6 cards comfortably without overlap
-    final cardHeight = (screenHeight * 0.048).clamp(40.0, 46.0);
-    final cardSpacing = (screenHeight * 0.007).clamp(4.0, 7.0);
+    final totalDesiredHeight =
+        (languages.length * cardHeight) +
+        ((languages.length - 1) * cardSpacing);
+    final availableBelowDesired = (pageH - desiredTop - 10.0).clamp(0.0, pageH);
+
+    if (totalDesiredHeight > availableBelowDesired && pageH > 0) {
+      final maxListTop = math.max(pageH * 0.43, topPadding + 132.0);
+      final maxAvailable = math.max(180.0, pageH - maxListTop - 10.0);
+      if (totalDesiredHeight <= maxAvailable) {
+        listTop = pageH - totalDesiredHeight - 10.0;
+      } else {
+        listTop = maxListTop;
+        cardSpacing = 4.0;
+        cardHeight = ((maxAvailable - (languages.length - 1) * cardSpacing) /
+                languages.length)
+            .clamp(32.0, 46.0);
+      }
+    }
 
     return Stack(
       children: [
-        // 1. Header: Heading + Underline only (subtext completely removed)
-        Positioned(
-          top: math.max(screenHeight * 0.052, topPadding + 8.0),
-          left: 24,
-          right: 24,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Heading: 3 lines ("Pick your\nlanguage,\nlet's begin!")
-              Text.rich(
-                TextSpan(
-                  children: [
+        // 1. Header: Heading + Underline only matching reference screenshot
+            Positioned(
+              top: math.max(screenHeight * 0.052, topPadding + 8.0),
+              left: 24,
+              right: 24,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Heading: 3 lines ("Pick your\nlanguage,\nlet's begin!")
+                  Text.rich(
                     TextSpan(
-                      text: 'Pick your\n',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: math.min(screenWidth * 0.092, 38.0),
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: -0.8,
-                        height: 1.12,
-                      ),
+                      children: [
+                        TextSpan(
+                          text: 'Pick your\n',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: math.min(screenWidth * 0.092, 38.0),
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: -0.8,
+                            height: 1.12,
+                          ),
+                        ),
+                        TextSpan(
+                          text: 'language,\n',
+                          style: TextStyle(
+                            color: _OnboardingScreenState.mintGreen,
+                            fontSize: math.min(screenWidth * 0.092, 38.0),
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: -0.8,
+                            height: 1.12,
+                          ),
+                        ),
+                        TextSpan(
+                          text: "let's begin!",
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: math.min(screenWidth * 0.092, 38.0),
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: -0.8,
+                            height: 1.12,
+                          ),
+                        ),
+                      ],
                     ),
-                    TextSpan(
-                      text: 'language,\n',
-                      style: TextStyle(
-                        color: _OnboardingScreenState.mintGreen,
-                        fontSize: math.min(screenWidth * 0.092, 38.0),
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: -0.8,
-                        height: 1.12,
-                      ),
+                    textAlign: TextAlign.center,
+                  ),
+
+                  const SizedBox(height: 6),
+
+                  // Curved mint underline
+                  CustomPaint(
+                    size: const Size(116, 5),
+                    painter: _CurvedUnderlinePainter(
+                      color: _OnboardingScreenState.mintGreen,
                     ),
-                    TextSpan(
-                      text: "let's begin!",
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: math.min(screenWidth * 0.092, 38.0),
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: -0.8,
-                        height: 1.12,
-                      ),
-                    ),
-                  ],
-                ),
-                textAlign: TextAlign.center,
+                  ),
+                ],
               ),
+            ),
 
-              const SizedBox(height: 6),
-
-              // Curved mint underline
-              CustomPaint(
-                size: const Size(116, 5),
-                painter: _CurvedUnderlinePainter(
-                  color: _OnboardingScreenState.mintGreen,
-                ),
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                'Customizes AI Roast & voice tone',
-                style: TextStyle(
-                  color: Color(0xFF9BB4BE),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-        ),
-
-        // 2. 6 Language Selection Cards positioned directly under mascot hoodie and foliage
-        Positioned(
-          top: screenHeight * (515.0 / 1024.0),
-          left: 24,
-          right: 24,
+            // 2. 6 Language Selection Cards positioned cleanly below mascot artwork
+            Positioned(
+              top: listTop,
+              left: 24,
+              right: 24,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: List.generate(languages.length, (index) {

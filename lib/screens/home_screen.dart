@@ -23,12 +23,14 @@ class HomeScreen extends StatefulWidget {
   final VoidCallback? onOpenInsights;
   final VoidCallback? onOpenChallenges;
   final VoidCallback? onOpenProfile;
+  final GlobalKey? dashboardTourKey;
 
   const HomeScreen({
     super.key,
     this.onOpenInsights,
     this.onOpenChallenges,
     this.onOpenProfile,
+    this.dashboardTourKey,
   });
 
   @override
@@ -37,6 +39,33 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   bool _hideBalance = false;
+  bool _isOpeningBudgetSummary = false;
+
+  Future<void> _openBudgetSummary(
+    BuildContext context, {
+    required AppState appState,
+    required MonthlyBudgetSummary summary,
+    required bool openSpecificMonth,
+  }) async {
+    if (_isOpeningBudgetSummary) return;
+    _isOpeningBudgetSummary = true;
+    try {
+      appState.markBudgetSummaryViewed(summary.year, summary.month);
+      if (!context.mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => openSpecificMonth
+              ? BudgetManagementScreen(
+                  initialYear: summary.year,
+                  initialMonth: summary.month,
+                )
+              : const BudgetManagementScreen(),
+        ),
+      );
+    } finally {
+      _isOpeningBudgetSummary = false;
+    }
+  }
 
   void _openAddTransaction(BuildContext context, TransactionType initialType) {
     Navigator.of(context).push(
@@ -86,9 +115,19 @@ class _HomeScreenState extends State<HomeScreen> {
     final monthSummary = appState.currentMonthBudgetSummary;
     final prevMonthSummary = appState.previousMonthBudgetSummary;
     final showMonthEndSummary =
-        monthSummary.isLastDayOfMonth && monthSummary.hasBudgets;
+        monthSummary.isLastDayOfMonth &&
+        monthSummary.hasBudgets &&
+        !appState.hasViewedBudgetSummary(
+          monthSummary.year,
+          monthSummary.month,
+        );
     final showPrevMonthSummaryShortcut =
-        !showMonthEndSummary && prevMonthSummary.hasBudgets;
+        !showMonthEndSummary &&
+        prevMonthSummary.hasBudgets &&
+        !appState.hasViewedBudgetSummary(
+          prevMonthSummary.year,
+          prevMonthSummary.month,
+        );
 
     return Scaffold(
       backgroundColor: AppTheme.bgDark,
@@ -150,6 +189,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
                 // ─── Available Balance Card ─────────────────────────────────
                 SpenteeCard(
+                  key: widget.dashboardTourKey,
                   padding:
                       const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
                   gradient: theme.cardGradient,
@@ -441,36 +481,44 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
 
-                if (showMonthEndSummary) ...[
-                  const SizedBox(height: 16),
-                  MonthlyBudgetSummaryCard(
-                    summary: monthSummary,
-                    availableBalance: availBal,
-                    isCurrentMonth: true,
-                    onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => const BudgetManagementScreen(),
-                        ),
-                      );
-                    },
-                  ),
-                ] else if (showPrevMonthSummaryShortcut) ...[
-                  const SizedBox(height: 14),
-                  _PreviousMonthSummaryStrip(
-                    summary: prevMonthSummary,
-                    onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => BudgetManagementScreen(
-                            initialYear: prevMonthSummary.year,
-                            initialMonth: prevMonthSummary.month,
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 280),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: showMonthEndSummary
+                      ? Padding(
+                          padding: const EdgeInsets.only(top: 16),
+                          child: MonthlyBudgetSummaryCard(
+                            key: const ValueKey('home_budget_summary_card'),
+                            summary: monthSummary,
+                            availableBalance: availBal,
+                            isCurrentMonth: true,
+                            onTap: () => _openBudgetSummary(
+                              context,
+                              appState: appState,
+                              summary: monthSummary,
+                              openSpecificMonth: false,
+                            ),
                           ),
-                        ),
-                      );
-                    },
-                  ),
-                ],
+                        )
+                      : showPrevMonthSummaryShortcut
+                          ? Padding(
+                              padding: const EdgeInsets.only(top: 14),
+                              child: _PreviousMonthSummaryStrip(
+                                key: const ValueKey(
+                                  'home_prev_month_budget_summary_card',
+                                ),
+                                summary: prevMonthSummary,
+                                onTap: () => _openBudgetSummary(
+                                  context,
+                                  appState: appState,
+                                  summary: prevMonthSummary,
+                                  openSpecificMonth: true,
+                                ),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                ),
 
                 const SizedBox(height: 22),
 
@@ -906,6 +954,7 @@ class _PreviousMonthSummaryStrip extends StatelessWidget {
   final VoidCallback onTap;
 
   const _PreviousMonthSummaryStrip({
+    super.key,
     required this.summary,
     required this.onTap,
   });

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../config/app_config.dart';
 import '../services/auth_service.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
@@ -11,32 +12,56 @@ import 'main_shell.dart';
 class EmailVerificationScreen extends StatefulWidget {
   final Future<bool> Function()? onCheckVerifiedOverride;
   final Future<void> Function()? onResendOverride;
+  final bool initialSendFailed;
+  final int initialCooldownSeconds;
 
   const EmailVerificationScreen({
     super.key,
     this.onCheckVerifiedOverride,
     this.onResendOverride,
+    this.initialSendFailed = false,
+    this.initialCooldownSeconds = 0,
   });
 
   @override
   State<EmailVerificationScreen> createState() => _EmailVerificationScreenState();
 }
 
-class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
+class _EmailVerificationScreenState extends State<EmailVerificationScreen>
+    with WidgetsBindingObserver {
   bool _isChecking = false;
   bool _isResending = false;
+  late bool _initialSendFailedBanner;
   int _resendCooldownSeconds = 0;
   Timer? _cooldownTimer;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _initialSendFailedBanner = widget.initialSendFailed;
+    if (widget.initialCooldownSeconds > 0 && !widget.initialSendFailed) {
+      _startCooldown(seconds: widget.initialCooldownSeconds);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _checkVerification(silentIfUnverified: true);
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _cooldownTimer?.cancel();
     super.dispose();
   }
 
-  void _startCooldown() {
+  void _startCooldown({int seconds = 30}) {
     _cooldownTimer?.cancel();
-    setState(() => _resendCooldownSeconds = 30);
+    setState(() => _resendCooldownSeconds = seconds);
     _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted) {
         timer.cancel();
@@ -51,7 +76,7 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
     });
   }
 
-  Future<void> _checkVerification() async {
+  Future<void> _checkVerification({bool silentIfUnverified = false}) async {
     if (_isChecking) return;
     setState(() => _isChecking = true);
     final appState = AppStateScope.of(context);
@@ -67,7 +92,7 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
           MaterialPageRoute(builder: (_) => const MainShell()),
           (route) => false,
         );
-      } else {
+      } else if (!silentIfUnverified) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
@@ -79,7 +104,7 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
         );
       }
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || silentIfUnverified) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(AuthService.getErrorMessage(e)),
@@ -103,10 +128,11 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
         await AuthService.instance.sendEmailVerification();
       }
       if (!mounted) return;
+      setState(() => _initialSendFailedBanner = false);
       _startCooldown();
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Verification email sent. Check your inbox.'),
+          content: Text('Verification email sent. Check your inbox or spam folder.'),
           backgroundColor: AppTheme.primaryMint,
           behavior: SnackBarBehavior.floating,
         ),
@@ -195,7 +221,42 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
                       ),
                       textAlign: TextAlign.center,
                     ),
-                    const SizedBox(height: 24),
+                    if (_initialSendFailedBanner) ...[
+                      const SizedBox(height: 14),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFF9100).withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: const Color(0xFFFF9100).withValues(alpha: 0.45),
+                          ),
+                        ),
+                        child: const Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.warning_amber_rounded,
+                              color: Color(0xFFFFB74D),
+                              size: 18,
+                            ),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Could not confirm initial email delivery. Tap Resend Verification Email below to send a fresh link.',
+                                style: TextStyle(
+                                  color: Color(0xFFFFE0B2),
+                                  fontSize: 12,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 20),
                     SizedBox(
                       width: double.infinity,
                       height: 50,
@@ -242,6 +303,40 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
                               : 'Resend Verification Email',
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF05131A),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: const Color(0xFF143542)),
+                      ),
+                      child: const Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Link expired or missing?',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          SizedBox(height: 4),
+                          Text(
+                            '• Check Spam or Promotions folders.\n'
+                            '• Verification links expire automatically—tap Resend Verification Email for a new one.\n'
+                            '• Need help? Contact ${AppConfig.supportEmail}.',
+                            style: TextStyle(
+                              color: Color(0xFF88A3AF),
+                              fontSize: 11.8,
+                              height: 1.4,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(height: 12),

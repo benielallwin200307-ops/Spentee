@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../config/app_config.dart';
+import '../services/app_tour_strings.dart';
+import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 
 /// Help & Support Screen featuring interactive FAQ accordions and direct contact support.
@@ -332,6 +334,54 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
     );
   }
 
+  Widget _buildReplayTourButton(BuildContext context) {
+    final appState = AppStateScope.maybeOf(context);
+    final lang = appState?.selectedLanguage ?? 'English';
+    return InkWell(
+      key: const ValueKey('help_replay_tour_button'),
+      onTap: () {
+        if (appState != null) {
+          appState.requestAppTourReplay();
+          Navigator.of(context).maybePop();
+        }
+      },
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+        decoration: BoxDecoration(
+          color: const Color(0xFF0A242D),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: AppTheme.primaryMint.withValues(alpha: 0.35),
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const Icon(
+              Icons.explore_rounded,
+              color: AppTheme.primaryMint,
+              size: 17,
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                AppTourStrings.replayTitle(lang),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -605,6 +655,8 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
                   );
                 },
               ),
+              const SizedBox(height: 18),
+              _buildReplayTourButton(context),
               const SizedBox(height: 30),
             ],
           ),

@@ -13,6 +13,32 @@ class BackendConfig {
   static const String productionCloudFunctionUrlPlaceholder =
       'https://asia-south1-spentee-41ec7.cloudfunctions.net/spenteeAiChat';
 
+  /// Expected Firebase Cloud Functions endpoint for Spentee-branded verification & reset emails.
+  /// Configure builds via `--dart-define=SPENTEE_AUTH_EMAIL_URL=https://...`
+  static const String productionAuthEmailFunctionUrl =
+      'https://asia-south1-spentee-41ec7.cloudfunctions.net/spenteeAuthEmail';
+
+  /// Compile-time override for custom branded auth emails (disabled unless explicitly configured).
+  static const String authEmailEnvUrl =
+      String.fromEnvironment('SPENTEE_AUTH_EMAIL_URL');
+
+  /// Runtime URL override for auth email function (testing/staging).
+  static String? customAuthEmailUrl;
+
+  /// Returns configured custom auth email endpoint URL, or empty when using Firebase default emails.
+  static String getConfiguredAuthEmailUrl([String? override]) {
+    if (override != null && override.trim().isNotEmpty) {
+      return override.trim();
+    }
+    if (customAuthEmailUrl != null && customAuthEmailUrl!.trim().isNotEmpty) {
+      return customAuthEmailUrl!.trim();
+    }
+    if (authEmailEnvUrl.isNotEmpty) {
+      return authEmailEnvUrl.trim();
+    }
+    return '';
+  }
+
   /// Default emulator host alias mapped by QEMU virtual router to host (127.0.0.1)
   static const String emulatorHostUrl = 'http://10.0.2.2:3000';
 

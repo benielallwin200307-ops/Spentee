@@ -66,6 +66,7 @@ class _LoginScreenState extends State<LoginScreen> {
         password: pass,
       );
       final user = credential.user!;
+      final verificationRequired = AuthService.shouldEnforceVerificationForUser(user);
 
       await appState.setUserProfile(
         name: user.displayName?.isNotEmpty == true
@@ -73,10 +74,12 @@ class _LoginScreenState extends State<LoginScreen> {
             : (email.split('@')[0]),
         email: user.email ?? email,
         uid: user.uid,
+        emailVerificationPending: verificationRequired,
+        onboardingCompleted: true,
       );
 
       if (!mounted) return;
-      final Widget destination = AuthService.shouldEnforceVerificationForUser(user)
+      final Widget destination = verificationRequired
           ? const EmailVerificationScreen()
           : const MainShell();
       Navigator.of(context).pushAndRemoveUntil(
@@ -104,15 +107,18 @@ class _LoginScreenState extends State<LoginScreen> {
       }
 
       final user = credential.user!;
+      final verificationRequired = AuthService.shouldEnforceVerificationForUser(user);
       await appState.setUserProfile(
         name: user.displayName?.isNotEmpty == true
             ? user.displayName!
             : (user.email?.split('@')[0] ?? 'User'),
         email: user.email ?? '',
         uid: user.uid,
+        emailVerificationPending: verificationRequired,
+        onboardingCompleted: true,
       );
       if (!mounted) return;
-      final Widget destination = AuthService.shouldEnforceVerificationForUser(user)
+      final Widget destination = verificationRequired
           ? const EmailVerificationScreen()
           : const MainShell();
       Navigator.of(context).pushAndRemoveUntil(
@@ -179,6 +185,7 @@ class _LoginScreenState extends State<LoginScreen> {
   void _onForgotPassword() {
     final resetEmailCtrl = TextEditingController(text: _emailCtrl.text.trim().toLowerCase());
     bool isResetting = false;
+    String? modalError;
 
     showModalBottomSheet(
       context: context,
@@ -267,6 +274,11 @@ class _LoginScreenState extends State<LoginScreen> {
                     child: TextField(
                       controller: resetEmailCtrl,
                       keyboardType: TextInputType.emailAddress,
+                      onChanged: (_) {
+                        if (modalError != null) {
+                          setModalState(() => modalError = null);
+                        }
+                      },
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 15,
@@ -291,7 +303,27 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 20),
+                  if (modalError != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      modalError!,
+                      style: const TextStyle(
+                        color: Color(0xFFFF5277),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Check Spam/Promotions if you do not see the email. Google Sign-In users should tap Continue with Google instead.',
+                    style: TextStyle(
+                      color: Color(0xFF7B95A1),
+                      fontSize: 11.5,
+                      height: 1.35,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
                   SizedBox(
                     width: double.infinity,
                     height: 52,
@@ -301,17 +333,24 @@ class _LoginScreenState extends State<LoginScreen> {
                           : () async {
                               final email = resetEmailCtrl.text.trim().toLowerCase();
                               if (email.isEmpty) {
-                                _showError('Please enter your email address.');
+                                setModalState(() {
+                                  modalError = 'Please enter your email address.';
+                                });
                                 return;
                               }
                               final emailRegex =
                                   RegExp(r'^[\w\.-]+@[\w\.-]+\.\w{2,}$');
                               if (!emailRegex.hasMatch(email)) {
-                                _showError('Please enter a valid email address.');
+                                setModalState(() {
+                                  modalError = 'Please enter a valid email address.';
+                                });
                                 return;
                               }
 
-                              setModalState(() => isResetting = true);
+                              setModalState(() {
+                                isResetting = true;
+                                modalError = null;
+                              });
                               try {
                                 await AuthService.instance.sendPasswordReset(email);
                                 if (!sheetCtx.mounted) return;
@@ -329,8 +368,10 @@ class _LoginScreenState extends State<LoginScreen> {
                                   ),
                                 );
                               } catch (e) {
-                                setModalState(() => isResetting = false);
-                                _showError(AuthService.getErrorMessage(e));
+                                setModalState(() {
+                                  isResetting = false;
+                                  modalError = AuthService.getErrorMessage(e);
+                                });
                               }
                             },
                       style: ElevatedButton.styleFrom(
@@ -932,16 +973,24 @@ class _SignUpScreenState extends State<SignUpScreen> {
         fullName: name,
       );
       final user = credential.user!;
+      final verificationRequired = AuthService.shouldEnforceVerificationForUser(user);
+      final initialSendFailed =
+          AuthService.instance.lastInitialVerificationEmailFailed;
 
       await appState.setUserProfile(
         name: name,
         email: email,
         uid: user.uid,
+        emailVerificationPending: verificationRequired,
+        onboardingCompleted: true,
       );
 
       if (!mounted) return;
-      final Widget destination = AuthService.shouldEnforceVerificationForUser(user)
-          ? const EmailVerificationScreen()
+      final Widget destination = verificationRequired
+          ? EmailVerificationScreen(
+              initialSendFailed: initialSendFailed,
+              initialCooldownSeconds: initialSendFailed ? 0 : 30,
+            )
           : const MainShell();
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => destination),
@@ -974,6 +1023,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
       }
 
       final user = credential.user!;
+      final verificationRequired = AuthService.shouldEnforceVerificationForUser(user);
       await appState.setUserProfile(
         name: user.displayName?.isNotEmpty == true
             ? user.displayName!
@@ -982,9 +1032,11 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 : 'User'),
         email: user.email ?? _emailCtrl.text.trim(),
         uid: user.uid,
+        emailVerificationPending: verificationRequired,
+        onboardingCompleted: true,
       );
       if (!mounted) return;
-      final Widget destination = AuthService.shouldEnforceVerificationForUser(user)
+      final Widget destination = verificationRequired
           ? const EmailVerificationScreen()
           : const MainShell();
       Navigator.of(context).pushAndRemoveUntil(

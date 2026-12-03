@@ -385,6 +385,21 @@ class SyncService {
         final cloudData = cloudSnapshot.data() ?? {};
         final mergedProfile = Map<String, dynamic>.from(localProfile)
           ..addAll(cloudData);
+        final localViewed = localProfile['viewedBudgetSummaryMonths'];
+        final cloudViewed = cloudData['viewedBudgetSummaryMonths'];
+        if (localViewed is List || cloudViewed is List) {
+          final unionViewed = <String>{
+            if (localViewed is List)
+              ...localViewed.map((e) => e.toString().trim()).where((e) => e.isNotEmpty),
+            if (cloudViewed is List)
+              ...cloudViewed.map((e) => e.toString().trim()).where((e) => e.isNotEmpty),
+          };
+          mergedProfile['viewedBudgetSummaryMonths'] = unionViewed.toList()..sort();
+        }
+        if (localProfile['hasCompletedAppTour'] == true ||
+            cloudData['hasCompletedAppTour'] == true) {
+          mergedProfile['hasCompletedAppTour'] = true;
+        }
         return mergedProfile;
       }
     } catch (e) {

@@ -9,6 +9,10 @@ class AppConfig {
   /// Application Tagline.
   static const String appTagline = 'Your AI Money Companion';
 
+  /// Preferred transactional email sender name and address (requires external DNS/SMTP verification).
+  static const String emailSenderName = 'Spentee';
+  static const String emailSenderAddress = 'no-reply@spentee.com';
+
   /// Official support email address (mailbox/MX setup must be verified externally before Play release).
   static const String supportEmail = 'support@spentee.com';
 

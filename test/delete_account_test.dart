@@ -50,7 +50,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Scroll to bottom
-      await tester.drag(find.byType(SingleChildScrollView), const Offset(0, -600));
+      await tester.ensureVisible(find.text('Delete Account'));
       await tester.pumpAndSettle();
 
       // Tap Delete Account
@@ -87,7 +87,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Scroll to bottom
-      await tester.drag(find.byType(SingleChildScrollView), const Offset(0, -600));
+      await tester.ensureVisible(find.text('Delete Account'));
       await tester.pumpAndSettle();
 
       // Tap Delete Account
