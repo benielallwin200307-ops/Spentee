@@ -33,6 +33,31 @@ class _Channel {
   static const String roasts = 'spentee_roasts';
 }
 
+/// Snapshot of an active scheduled notification tracked by [NotificationService].
+class ScheduledNotificationEntry {
+  final int id;
+  final String channelId;
+  final String title;
+  final String body;
+  final tz.TZDateTime scheduledAt;
+  final String accountUid;
+  final String kind;
+  final bool repeating;
+  final RoastCategory? situation;
+
+  const ScheduledNotificationEntry({
+    required this.id,
+    required this.channelId,
+    required this.title,
+    required this.body,
+    required this.scheduledAt,
+    required this.accountUid,
+    required this.kind,
+    required this.repeating,
+    this.situation,
+  });
+}
+
 /// Singleton service that wraps flutter_local_notifications.
 /// Call [NotificationService.init()] once at app start-up.
 class NotificationService {
@@ -43,10 +68,18 @@ class NotificationService {
       FlutterLocalNotificationsPlugin();
   bool _initialised = false;
   bool get isInitialised => _initialised;
-  bool get shouldRunReschedule => _initialised || onRescheduleForTesting != null;
+  bool _useFakePluginForTesting = false;
+  bool get shouldRunReschedule =>
+      _initialised || _useFakePluginForTesting || onRescheduleForTesting != null;
 
   Future<void>? _initFuture;
   bool _preventAutoInitForTesting = false;
+  Future<void> _scheduleQueue = Future<void>.value();
+  final Map<int, ScheduledNotificationEntry> _trackedScheduled = {};
+
+  @visibleForTesting
+  List<ScheduledNotificationEntry> get scheduledNotificationsForTesting =>
+      List.unmodifiable(_trackedScheduled.values);
 
   @visibleForTesting
   void Function(String categoryName, int percent)? onBudgetAlertForTesting;
@@ -59,11 +92,41 @@ class NotificationService {
     _initialised = val;
     _initFuture = null;
     _preventAutoInitForTesting = preventAutoInit && !val;
+    if (!val && preventAutoInit) {
+      _useFakePluginForTesting = false;
+    }
+  }
+
+  @visibleForTesting
+  void setUseFakePluginForTesting(bool val) {
+    _useFakePluginForTesting = val;
+    _initialised = val;
+    _initFuture = null;
+    _preventAutoInitForTesting = !val;
+    _trackedScheduled.clear();
+  }
+
+  @visibleForTesting
+  void resetForTesting() {
+    _useFakePluginForTesting = false;
+    _initialised = false;
+    _initFuture = null;
+    _preventAutoInitForTesting = true;
+    _canScheduleExactAlarmsForTesting = null;
+    _trackedScheduled.clear();
+    onRescheduleForTesting = null;
+    onBudgetAlertForTesting = null;
   }
 
   @visibleForTesting
   void setInitFutureForTesting(Future<void>? future) {
     _initFuture = future;
+  }
+
+  Future<T> _enqueue<T>(Future<T> Function() action) {
+    final next = _scheduleQueue.then((_) => action());
+    _scheduleQueue = next.then((_) {}, onError: (_, _) {});
+    return next;
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -108,10 +171,11 @@ class NotificationService {
   /// Ensures initialization is completed before executing scheduling or cancellation.
   /// If initialization is running, awaits completion. Never silently discards requests.
   Future<bool> _ensureInitialised() async {
+    if (_useFakePluginForTesting) return true;
     if (_initialised) return true;
     if (_initFuture != null) {
       await _initFuture;
-      return _initialised;
+      return _initialised || _useFakePluginForTesting;
     }
     if (_preventAutoInitForTesting) {
       return false;
@@ -334,23 +398,64 @@ class NotificationService {
       hour,
       minute,
     );
-    if (scheduled.isBefore(now)) {
+    if (!scheduled.isAfter(now)) {
       scheduled = scheduled.add(const Duration(days: 1));
     }
     return scheduled;
   }
 
-  tz.TZDateTime _nextInstanceOf(int hour, int minute) =>
-      nextInstanceOf(hour, minute);
+  tz.TZDateTime _nextInstanceOf(int hour, int minute, [tz.TZDateTime? customNow]) =>
+      nextInstanceOf(hour, minute, customNow);
 
   /// Returns the next Sunday at [hour]:[minute].
-  tz.TZDateTime _nextSundayAt(int hour, int minute) {
-    tz.TZDateTime dt = _nextInstanceOf(hour, minute);
+  tz.TZDateTime _nextSundayAt(int hour, int minute, [tz.TZDateTime? customNow]) {
+    tz.TZDateTime dt = _nextInstanceOf(hour, minute, customNow);
     // DateTime.sunday == 7
     while (dt.weekday != DateTime.sunday) {
       dt = dt.add(const Duration(days: 1));
     }
     return dt;
+  }
+
+  static (int, int) _parseTime(String timeStr, {int defaultHour = 22, int defaultMinute = 0}) {
+    final parts = timeStr.split(':');
+    final h = (int.tryParse(parts[0]) ?? defaultHour).clamp(0, 23);
+    final m = (int.tryParse(parts.length > 1 ? parts[1] : '$defaultMinute') ?? defaultMinute).clamp(0, 59);
+    return (h, m);
+  }
+
+  /// Resolves the scheduled hour/minute for AI Roasts while avoiding bursts close
+  /// to the daily reminder time when both are enabled.
+  static (int, int) _resolveRoastSlot({
+    String? preferredTime,
+    required bool dailyEnabled,
+    String? dailyTime,
+  }) {
+    var (hour, minute) = preferredTime != null && preferredTime.trim().isNotEmpty
+        ? _parseTime(preferredTime.trim(), defaultHour: 18, defaultMinute: 0)
+        : (18, 0);
+
+    if (dailyEnabled && dailyTime != null && dailyTime.trim().isNotEmpty) {
+      final (dailyH, dailyM) = _parseTime(dailyTime.trim());
+      final roastMins = hour * 60 + minute;
+      final dailyMins = dailyH * 60 + dailyM;
+      if ((roastMins - dailyMins).abs() < 90) {
+        hour = dailyH >= 12 ? (dailyH - 3).clamp(9, 21) : (dailyH + 3).clamp(9, 21);
+      }
+    }
+    return (hour, minute);
+  }
+
+  Future<void> _platformCancel(int id) async {
+    _trackedScheduled.remove(id);
+    if (_useFakePluginForTesting) return;
+    await _plugin.cancel(id);
+  }
+
+  Future<void> _platformCancelAll() async {
+    _trackedScheduled.clear();
+    if (_useFakePluginForTesting) return;
+    await _plugin.cancelAll();
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -360,17 +465,35 @@ class NotificationService {
   /// Schedule the Daily Spending Log reminder.
   /// Scheduled every day at [timeStr] ("HH:MM"), defaulting to 22:00 (10:00 PM).
   /// Notification message: "Have you added all your expenses for today?"
-  Future<void> scheduleDailyReminder([String timeStr = '22:00']) async {
+  Future<void> scheduleDailyReminder([
+    String timeStr = '22:00',
+    DateTime? nowOverride,
+    String accountUid = '',
+  ]) {
+    return _enqueue(() => _scheduleDailyReminderInternal(
+          timeStr: timeStr,
+          nowOverride: nowOverride,
+          accountUid: accountUid,
+        ));
+  }
+
+  Future<void> _scheduleDailyReminderInternal({
+    required String timeStr,
+    DateTime? nowOverride,
+    String accountUid = '',
+  }) async {
     final ready = await _ensureInitialised();
     if (!ready) {
       debugPrint('NotificationService: Cannot schedule daily reminder - initialization incomplete');
       return;
     }
-    await cancel(NotifId.daily);
-    final parts = timeStr.split(':');
-    final hour = int.tryParse(parts[0]) ?? 22;
-    final minute = int.tryParse(parts.length > 1 ? parts[1] : '0') ?? 0;
+    await _platformCancel(NotifId.daily);
+    final (hour, minute) = _parseTime(timeStr);
     final scheduleMode = await _determineScheduleMode();
+    final effectiveNow = nowOverride != null
+        ? tz.TZDateTime.from(nowOverride, tz.local)
+        : tz.TZDateTime.now(tz.local);
+    final scheduledAt = _nextInstanceOf(hour, minute, effectiveNow);
 
     const title = 'Daily Reminder';
     const body = 'Have you added all your expenses for today?';
@@ -389,44 +512,77 @@ class NotificationService {
       icon: '@mipmap/ic_launcher',
     );
 
-    try {
-      await _plugin.zonedSchedule(
-        NotifId.daily,
-        title,
-        body,
-        _nextInstanceOf(hour, minute),
-        const NotificationDetails(android: androidDetails),
-        androidScheduleMode: scheduleMode,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
-        matchDateTimeComponents: DateTimeComponents.time,
-      );
-      debugPrint('NotificationService: daily reminder scheduled at $hour:$minute (mode: $scheduleMode)');
-    } catch (e) {
-      debugPrint('NotificationService: fallback inexact schedule daily: $e');
-      await _plugin.zonedSchedule(
-        NotifId.daily,
-        title,
-        body,
-        _nextInstanceOf(hour, minute),
-        const NotificationDetails(android: androidDetails),
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
-        matchDateTimeComponents: DateTimeComponents.time,
-      );
+    if (!_useFakePluginForTesting) {
+      try {
+        await _plugin.zonedSchedule(
+          NotifId.daily,
+          title,
+          body,
+          scheduledAt,
+          const NotificationDetails(android: androidDetails),
+          androidScheduleMode: scheduleMode,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+          matchDateTimeComponents: DateTimeComponents.time,
+        );
+        debugPrint('NotificationService: daily reminder scheduled at $hour:$minute (mode: $scheduleMode)');
+      } catch (e) {
+        debugPrint('NotificationService: fallback inexact schedule daily: $e');
+        await _plugin.zonedSchedule(
+          NotifId.daily,
+          title,
+          body,
+          scheduledAt,
+          const NotificationDetails(android: androidDetails),
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+          matchDateTimeComponents: DateTimeComponents.time,
+        );
+      }
     }
+
+    _trackedScheduled[NotifId.daily] = ScheduledNotificationEntry(
+      id: NotifId.daily,
+      channelId: _Channel.reminders,
+      title: title,
+      body: body,
+      scheduledAt: scheduledAt,
+      accountUid: accountUid,
+      kind: 'daily',
+      repeating: true,
+    );
   }
 
   /// Schedule the Weekly Spending Summary every Sunday at 09:00.
-  Future<void> scheduleWeeklyReminder() async {
+  Future<void> scheduleWeeklyReminder({
+    DateTime? nowOverride,
+    String accountUid = '',
+  }) {
+    return _enqueue(() => _scheduleWeeklyReminderInternal(
+          nowOverride: nowOverride,
+          accountUid: accountUid,
+        ));
+  }
+
+  Future<void> _scheduleWeeklyReminderInternal({
+    DateTime? nowOverride,
+    String accountUid = '',
+  }) async {
     final ready = await _ensureInitialised();
     if (!ready) {
       debugPrint('NotificationService: Cannot schedule weekly reminder - initialization incomplete');
       return;
     }
-    await cancel(NotifId.weekly);
+    await _platformCancel(NotifId.weekly);
     final scheduleMode = await _determineScheduleMode();
+    final effectiveNow = nowOverride != null
+        ? tz.TZDateTime.from(nowOverride, tz.local)
+        : tz.TZDateTime.now(tz.local);
+    final scheduledAt = _nextSundayAt(9, 0, effectiveNow);
+
+    const title = '📊 Weekly Spending Summary';
+    const body = 'Your Spentee AI weekly cash-flow breakdown is ready!';
 
     const androidDetails = AndroidNotificationDetails(
       _Channel.reminders,
@@ -442,46 +598,63 @@ class NotificationService {
       icon: '@mipmap/ic_launcher',
     );
 
-    try {
-      await _plugin.zonedSchedule(
-        NotifId.weekly,
-        '📊 Weekly Spending Summary',
-        'Your Spentee AI weekly cash-flow breakdown is ready!',
-        _nextSundayAt(9, 0),
-        const NotificationDetails(android: androidDetails),
-        androidScheduleMode: scheduleMode,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
-        matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
-      );
-      debugPrint('NotificationService: weekly reminder scheduled (mode: $scheduleMode)');
-    } catch (e) {
-      debugPrint('NotificationService: fallback inexact schedule weekly: $e');
-      await _plugin.zonedSchedule(
-        NotifId.weekly,
-        '📊 Weekly Spending Summary',
-        'Your Spentee AI weekly cash-flow breakdown is ready!',
-        _nextSundayAt(9, 0),
-        const NotificationDetails(android: androidDetails),
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
-        matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
-      );
+    if (!_useFakePluginForTesting) {
+      try {
+        await _plugin.zonedSchedule(
+          NotifId.weekly,
+          title,
+          body,
+          scheduledAt,
+          const NotificationDetails(android: androidDetails),
+          androidScheduleMode: scheduleMode,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+          matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
+        );
+        debugPrint('NotificationService: weekly reminder scheduled (mode: $scheduleMode)');
+      } catch (e) {
+        debugPrint('NotificationService: fallback inexact schedule weekly: $e');
+        await _plugin.zonedSchedule(
+          NotifId.weekly,
+          title,
+          body,
+          scheduledAt,
+          const NotificationDetails(android: androidDetails),
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+          matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
+        );
+      }
     }
+
+    _trackedScheduled[NotifId.weekly] = ScheduledNotificationEntry(
+      id: NotifId.weekly,
+      channelId: _Channel.reminders,
+      title: title,
+      body: body,
+      scheduledAt: scheduledAt,
+      accountUid: accountUid,
+      kind: 'weekly',
+      repeating: true,
+    );
   }
 
   /// Cancel all scheduled roast reminders and legacy schedules (2:00 PM, 9:00 PM).
-  Future<void> cancelRoastReminders() async {
-    final ready = await _ensureInitialised();
-    if (!ready) return;
-    await cancel(NotifId.roastMorning);
-    await cancel(NotifId.roastEvening);
-    await cancel(NotifId.legacyRoast2PM);
-    await cancel(NotifId.legacyRoast9PM);
+  Future<void> cancelRoastReminders() {
+    return _enqueue(() => _cancelRoastRemindersInternal());
   }
 
-  /// Backward-compatible single method delegating to dual daily roast scheduling.
+  Future<void> _cancelRoastRemindersInternal() async {
+    final ready = await _ensureInitialised();
+    if (!ready) return;
+    await _platformCancel(NotifId.roastMorning);
+    await _platformCancel(NotifId.roastEvening);
+    await _platformCancel(NotifId.legacyRoast2PM);
+    await _platformCancel(NotifId.legacyRoast9PM);
+  }
+
+  /// Backward-compatible single method delegating to roast scheduling.
   Future<void> scheduleRoastReminder({
     List<Transaction> transactions = const [],
     List<Budget> budgets = const [],
@@ -489,6 +662,13 @@ class NotificationService {
     String language = 'English',
     RoastIntensity intensity = RoastIntensity.savage,
     List<String> recentRoastIds = const [],
+    bool enabled = true,
+    bool isAuthenticated = true,
+    String accountUid = '',
+    String? preferredTime,
+    bool dailyEnabled = false,
+    String? dailyTime,
+    DateTime? nowOverride,
   }) async {
     await scheduleRoastReminders(
       transactions: transactions,
@@ -497,18 +677,20 @@ class NotificationService {
       language: language,
       intensity: intensity,
       recentRoastIds: recentRoastIds,
+      enabled: enabled,
+      isAuthenticated: isAuthenticated,
+      accountUid: accountUid,
+      preferredTime: preferredTime,
+      dailyEnabled: dailyEnabled,
+      dailyTime: dailyTime,
+      nowOverride: nowOverride,
     );
   }
 
-  /// Schedules exactly 2 daily AI Roast notifications:
-  /// - Morning Roast at 10:00 AM (10:00)
-  /// - Evening Roast at 6:00 PM (18:00)
-  ///
-  /// Removes existing schedules at 2:00 PM (14:00) and 9:00 PM (21:00).
-  /// Displays a personalised roast based on real financial activity,
-  /// supporting all 6 app languages, avoiding recent roasts, and
-  /// enforcing data sufficiency so users without enough data receive
-  /// safe onboarding roasts rather than fabricated spending roasts.
+  /// Schedules at most one next upcoming, one-shot, account-scoped AI Roast
+  /// notification when roasts are enabled, an account is authenticated, and
+  /// verified transaction context exists. Never uses indefinite repeating alarms
+  /// that freeze stale spending text across days or accounts.
   Future<void> scheduleRoastReminders({
     List<Transaction> transactions = const [],
     List<Budget> budgets = const [],
@@ -516,6 +698,45 @@ class NotificationService {
     String language = 'English',
     RoastIntensity intensity = RoastIntensity.savage,
     List<String> recentRoastIds = const [],
+    bool enabled = true,
+    bool isAuthenticated = true,
+    String accountUid = '',
+    String? preferredTime,
+    bool dailyEnabled = false,
+    String? dailyTime,
+    DateTime? nowOverride,
+  }) {
+    return _enqueue(() => _scheduleRoastRemindersInternal(
+          transactions: transactions,
+          budgets: budgets,
+          savingsGoals: savingsGoals,
+          language: language,
+          intensity: intensity,
+          recentRoastIds: recentRoastIds,
+          enabled: enabled,
+          isAuthenticated: isAuthenticated,
+          accountUid: accountUid,
+          preferredTime: preferredTime,
+          dailyEnabled: dailyEnabled,
+          dailyTime: dailyTime,
+          nowOverride: nowOverride,
+        ));
+  }
+
+  Future<void> _scheduleRoastRemindersInternal({
+    required List<Transaction> transactions,
+    required List<Budget> budgets,
+    required List<SavingsGoal> savingsGoals,
+    required String language,
+    required RoastIntensity intensity,
+    required List<String> recentRoastIds,
+    required bool enabled,
+    required bool isAuthenticated,
+    required String accountUid,
+    String? preferredTime,
+    required bool dailyEnabled,
+    String? dailyTime,
+    DateTime? nowOverride,
   }) async {
     final ready = await _ensureInitialised();
     if (!ready) {
@@ -523,113 +744,138 @@ class NotificationService {
       return;
     }
 
-    // 1. Remove legacy schedules (2:00 PM, 9:00 PM) and existing roast notifications
-    await cancelRoastReminders();
+    if (!enabled || !isAuthenticated) {
+      await _cancelRoastRemindersInternal();
+      return;
+    }
 
-    final scheduleMode = await _determineScheduleMode();
+    final (hour, minute) = _resolveRoastSlot(
+      preferredTime: preferredTime,
+      dailyEnabled: dailyEnabled,
+      dailyTime: dailyTime,
+    );
+    final effectiveNow = nowOverride != null
+        ? tz.TZDateTime.from(nowOverride, tz.local)
+        : tz.TZDateTime.now(tz.local);
+    final scheduledAt = _nextInstanceOf(hour, minute, effectiveNow);
     final canonLang = RoastLibrary.normalizeLanguage(language);
 
-    // 2. Generate Morning Roast (10:00 AM)
-    final morningRoast = DynamicRoastEngine.generateRoast(
+    // Evaluate financial state as of the actual scheduled delivery timestamp
+    // so claims about "today" or "this month" stay accurate when delivered.
+    final roast = DynamicRoastEngine.generateNotificationRoast(
       transactions: transactions,
       budgets: budgets,
       savingsGoals: savingsGoals,
       language: canonLang,
       intensity: intensity,
       recentRoastIds: recentRoastIds,
+      referenceDate: scheduledAt,
     );
 
-    // 3. Generate Evening Roast (6:00 PM = 18:00), avoiding duplicate of morning roast
-    final eveningHistory = [...recentRoastIds];
-    if (morningRoast.id.isNotEmpty) {
-      eveningHistory.add(morningRoast.id);
+    if (roast == null) {
+      await _cancelRoastRemindersInternal();
+      return;
     }
-    final eveningRoast = DynamicRoastEngine.generateRoast(
-      transactions: transactions,
-      budgets: budgets,
-      savingsGoals: savingsGoals,
-      language: canonLang,
-      intensity: intensity,
-      previousRoastId: morningRoast.id,
-      previousRoastText: morningRoast.text,
-      recentRoastIds: eveningHistory,
-    );
 
-    // Schedule 10:00 AM notification
+    const title = '🔥 Spentee AI Roast';
+    final existing = _trackedScheduled[NotifId.roasts];
+    if (existing != null &&
+        existing.accountUid == accountUid &&
+        existing.channelId == _Channel.roasts &&
+        existing.title == title &&
+        existing.body == roast.text &&
+        existing.scheduledAt.difference(scheduledAt).inSeconds.abs() < 60 &&
+        existing.scheduledAt.isAfter(effectiveNow) &&
+        !_trackedScheduled.containsKey(NotifId.roastEvening) &&
+        !_trackedScheduled.containsKey(NotifId.legacyRoast2PM) &&
+        !_trackedScheduled.containsKey(NotifId.legacyRoast9PM)) {
+      return;
+    }
+
+    // Cancel stale, legacy, and duplicate slots before scheduling the fresh one-shot roast
+    await _cancelRoastRemindersInternal();
+
+    final scheduleMode = await _determineScheduleMode();
     await _scheduleSingleRoast(
-      id: NotifId.roastMorning,
-      title: '🔥 Spentee AI Roast',
-      body: morningRoast.text,
-      hour: 10,
-      minute: 0,
+      id: NotifId.roasts,
+      title: title,
+      body: roast.text,
+      scheduledAt: scheduledAt,
+      accountUid: accountUid,
+      situation: roast.situation,
       scheduleMode: scheduleMode,
     );
 
-    // Schedule 6:00 PM (18:00) notification
-    await _scheduleSingleRoast(
-      id: NotifId.roastEvening,
-      title: '🔥 Spentee AI Roast',
-      body: eveningRoast.text,
-      hour: 18,
-      minute: 0,
-      scheduleMode: scheduleMode,
+    debugPrint(
+      'NotificationService: scheduled one-shot roast at ${scheduledAt.toIso8601String()} ($canonLang)',
     );
-
-    debugPrint('NotificationService: scheduled 2 daily roasts at 10:00 AM and 6:00 PM ($canonLang)');
   }
 
   Future<void> _scheduleSingleRoast({
     required int id,
     required String title,
     required String body,
-    required int hour,
-    required int minute,
+    required tz.TZDateTime scheduledAt,
+    required String accountUid,
+    required RoastCategory? situation,
     required AndroidScheduleMode scheduleMode,
   }) async {
-    try {
-      await _plugin.zonedSchedule(
-        id,
-        title,
-        body,
-        _nextInstanceOf(hour, minute),
-        const NotificationDetails(
-          android: AndroidNotificationDetails(
-            _Channel.roasts,
-            'AI Roast & Motivation',
-            channelDescription: 'Daily AI roast notification',
-            importance: Importance.defaultImportance,
-            priority: Priority.defaultPriority,
-            icon: '@mipmap/ic_launcher',
+    if (!_useFakePluginForTesting) {
+      try {
+        await _plugin.zonedSchedule(
+          id,
+          title,
+          body,
+          scheduledAt,
+          const NotificationDetails(
+            android: AndroidNotificationDetails(
+              _Channel.roasts,
+              'AI Roast & Motivation',
+              channelDescription: 'Daily AI roast notification',
+              importance: Importance.defaultImportance,
+              priority: Priority.defaultPriority,
+              icon: '@mipmap/ic_launcher',
+            ),
           ),
-        ),
-        androidScheduleMode: scheduleMode,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
-        matchDateTimeComponents: DateTimeComponents.time,
-      );
-    } catch (e) {
-      debugPrint('NotificationService: fallback inexact single roast ($id): $e');
-      await _plugin.zonedSchedule(
-        id,
-        title,
-        body,
-        _nextInstanceOf(hour, minute),
-        const NotificationDetails(
-          android: AndroidNotificationDetails(
-            _Channel.roasts,
-            'AI Roast & Motivation',
-            channelDescription: 'Daily AI roast notification',
-            importance: Importance.defaultImportance,
-            priority: Priority.defaultPriority,
-            icon: '@mipmap/ic_launcher',
+          androidScheduleMode: scheduleMode,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+        );
+      } catch (e) {
+        debugPrint('NotificationService: fallback inexact single roast ($id): $e');
+        await _plugin.zonedSchedule(
+          id,
+          title,
+          body,
+          scheduledAt,
+          const NotificationDetails(
+            android: AndroidNotificationDetails(
+              _Channel.roasts,
+              'AI Roast & Motivation',
+              channelDescription: 'Daily AI roast notification',
+              importance: Importance.defaultImportance,
+              priority: Priority.defaultPriority,
+              icon: '@mipmap/ic_launcher',
+            ),
           ),
-        ),
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
-        matchDateTimeComponents: DateTimeComponents.time,
-      );
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+        );
+      }
     }
+
+    _trackedScheduled[id] = ScheduledNotificationEntry(
+      id: id,
+      channelId: _Channel.roasts,
+      title: title,
+      body: body,
+      scheduledAt: scheduledAt,
+      accountUid: accountUid,
+      kind: 'roast',
+      repeating: false,
+      situation: situation,
+    );
   }
 
   /// Fire an immediate budget threshold alert (not repeating).
@@ -684,17 +930,23 @@ class NotificationService {
   }
 
   /// Cancel a single notification by ID.
-  Future<void> cancel(int id) async {
-    final ready = await _ensureInitialised();
-    if (!ready) return;
-    await _plugin.cancel(id);
+  Future<void> cancel(int id) {
+    return _enqueue(() async {
+      final ready = await _ensureInitialised();
+      if (!ready) return;
+      await _platformCancel(id);
+    });
   }
 
   /// Cancel all Spentee notifications.
-  Future<void> cancelAll() async {
+  Future<void> cancelAll() {
+    return _enqueue(() => _cancelAllInternal());
+  }
+
+  Future<void> _cancelAllInternal() async {
     final ready = await _ensureInitialised();
     if (!ready) return;
-    await _plugin.cancelAll();
+    await _platformCancelAll();
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -713,44 +965,98 @@ class NotificationService {
     String language = 'English',
     RoastIntensity intensity = RoastIntensity.savage,
     List<String> recentRoastIds = const [],
-  }) async {
+    bool isAuthenticated = true,
+    String accountUid = '',
+    String? roastTime,
+    DateTime? nowOverride,
+  }) {
     onRescheduleForTesting?.call();
+    return _enqueue(() => _rescheduleAllInternal(
+          notifications: notifications,
+          notificationTime: notificationTime,
+          transactions: transactions,
+          budgets: budgets,
+          savingsGoals: savingsGoals,
+          language: language,
+          intensity: intensity,
+          recentRoastIds: recentRoastIds,
+          isAuthenticated: isAuthenticated,
+          accountUid: accountUid,
+          roastTime: roastTime,
+          nowOverride: nowOverride,
+        ));
+  }
+
+  Future<void> _rescheduleAllInternal({
+    required Map<String, bool> notifications,
+    required String notificationTime,
+    required List<Transaction> transactions,
+    required List<Budget> budgets,
+    required List<SavingsGoal> savingsGoals,
+    required String language,
+    required RoastIntensity intensity,
+    required List<String> recentRoastIds,
+    required bool isAuthenticated,
+    required String accountUid,
+    String? roastTime,
+    DateTime? nowOverride,
+  }) async {
     final ready = await _ensureInitialised();
     if (!ready) {
       debugPrint('NotificationService: Cannot rescheduleAll - initialization incomplete');
       return;
     }
+
+    if (!isAuthenticated) {
+      await _cancelAllInternal();
+      return;
+    }
+
     final daily = notifications['daily'] ?? false;
     final weekly = notifications['weekly'] ?? false;
     final roasts = notifications['roasts'] ?? false;
 
     // Explicitly clean up legacy schedules (2:00 PM and 9:00 PM)
-    await cancel(NotifId.legacyRoast2PM);
-    await cancel(NotifId.legacyRoast9PM);
+    await _platformCancel(NotifId.legacyRoast2PM);
+    await _platformCancel(NotifId.legacyRoast9PM);
 
     if (daily) {
-      await scheduleDailyReminder(notificationTime);
+      await _scheduleDailyReminderInternal(
+        timeStr: notificationTime,
+        nowOverride: nowOverride,
+        accountUid: accountUid,
+      );
     } else {
-      await cancel(NotifId.daily);
+      await _platformCancel(NotifId.daily);
     }
 
     if (weekly) {
-      await scheduleWeeklyReminder();
+      await _scheduleWeeklyReminderInternal(
+        nowOverride: nowOverride,
+        accountUid: accountUid,
+      );
     } else {
-      await cancel(NotifId.weekly);
+      await _platformCancel(NotifId.weekly);
     }
 
     if (roasts) {
-      await scheduleRoastReminders(
+      await _scheduleRoastRemindersInternal(
         transactions: transactions,
         budgets: budgets,
         savingsGoals: savingsGoals,
         language: language,
         intensity: intensity,
         recentRoastIds: recentRoastIds,
+        enabled: true,
+        isAuthenticated: true,
+        accountUid: accountUid,
+        preferredTime: roastTime,
+        dailyEnabled: daily,
+        dailyTime: notificationTime,
+        nowOverride: nowOverride,
       );
     } else {
-      await cancelRoastReminders();
+      await _cancelRoastRemindersInternal();
     }
 
     // Budget alerts are fired imperatively when budgets are checked; no

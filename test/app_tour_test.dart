@@ -303,8 +303,11 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(AppTourOverlay), findsOneWidget);
-        // Language stayed Tamil; tour renders Tamil Step 1 of 7 copy cleanly
-        expect(find.text('படி 1 / 7'), findsOneWidget);
+        // Selected roast language stays Tamil, while App Tour remains English-only
+        expect(find.text('Step 1 of 7'), findsOneWidget);
+        expect(find.text('Your Home Dashboard'), findsOneWidget);
+        expect(find.text('Skip Tour'), findsOneWidget);
+        expect(find.text('Next'), findsOneWidget);
         expect(state.selectedLanguage, 'Tamil');
         expect(state.transactions.length, 1);
         expect(state.hasCompletedOnboarding, isTrue);
@@ -315,8 +318,9 @@ void main() {
         expect(find.byType(AppTourOverlay), findsNothing);
         expect(find.byKey(const ValueKey('profile_replay_tour_tile')),
             findsOneWidget);
+        expect(find.text('Replay App Tour'), findsOneWidget);
 
-        // Replay from Help & Support screen also triggers tour on return
+        // Replay from Help & Support screen also shows English button and triggers tour on return
         await tester.tap(find.text('Help & Support'));
         await tester.pumpAndSettle();
         expect(find.byType(HelpSupportScreen), findsOneWidget);
@@ -325,6 +329,7 @@ void main() {
             find.byKey(const ValueKey('help_replay_tour_button'));
         await tester.ensureVisible(helpReplayBtn);
         await tester.pumpAndSettle();
+        expect(find.text('Replay App Tour'), findsOneWidget);
         await tester.tap(helpReplayBtn);
         await tester.pumpAndSettle();
 
@@ -504,6 +509,116 @@ void main() {
 
         expect(find.text('Step 7 of 7'), findsOneWidget);
         expect(tester.takeException(), isNull);
+
+        await tester.runAsync(() async => pumpEventQueue(times: 40));
+      },
+    );
+
+    testWidgets(
+      'App Tour & Replay entries stay strictly English across all non-English languages without changing user language',
+      (tester) async {
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        const expectedTitles = [
+          'Your Home Dashboard',
+          'Add Transaction',
+          'Monthly Budgets',
+          'Analytics & Insights',
+          'Spentee AI Assistant',
+          'Custom Categories',
+          'Profile & Settings',
+        ];
+
+        for (final lang in [
+          'Tamil',
+          'Hindi',
+          'Telugu',
+          'Kannada',
+          'Malayalam',
+        ]) {
+          late AppState state;
+          await tester.runAsync(() async {
+            state = await createAuthenticatedUser(
+              uid: 'local_lang_${lang.toLowerCase()}',
+              onboardingCompleted: true,
+            );
+            state.setLanguage(lang);
+          });
+
+          await tester.pumpWidget(
+            AppStateScope(
+              key: UniqueKey(),
+              state: state,
+              child: MaterialApp(key: UniqueKey(), home: const MainShell()),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final cardFinder = find.byKey(const ValueKey('app_tour_tooltip_card'));
+          for (int i = 0; i < expectedTitles.length; i++) {
+            expect(find.byType(AppTourOverlay), findsOneWidget);
+            expect(
+              find.descendant(
+                of: cardFinder,
+                matching: find.text('Step ${i + 1} of 7'),
+              ),
+              findsOneWidget,
+            );
+            expect(
+              find.descendant(
+                of: cardFinder,
+                matching: find.text(expectedTitles[i]),
+              ),
+              findsOneWidget,
+            );
+            expect(
+              find.descendant(
+                of: cardFinder,
+                matching: find.text('Skip Tour'),
+              ),
+              findsOneWidget,
+            );
+            if (i > 0) {
+              expect(
+                find.descendant(of: cardFinder, matching: find.text('Back')),
+                findsOneWidget,
+              );
+            }
+            if (i < expectedTitles.length - 1) {
+              expect(
+                find.descendant(of: cardFinder, matching: find.text('Next')),
+                findsOneWidget,
+              );
+              await tester.tap(find.byKey(const ValueKey('tour_next_button')));
+            } else {
+              expect(
+                find.descendant(of: cardFinder, matching: find.text('Finish')),
+                findsOneWidget,
+              );
+              await tester.tap(find.byKey(const ValueKey('tour_finish_button')));
+            }
+            await tester.pumpAndSettle();
+          }
+
+          // Language preference must remain unchanged and Profile Replay stays English
+          expect(state.selectedLanguage, lang);
+          await tester.tap(find.text('Profile'));
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(
+            find.byKey(const ValueKey('profile_replay_tour_tile')),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Replay App Tour'), findsOneWidget);
+          expect(
+            find.text('Take a quick guided walkthrough of Spentee'),
+            findsOneWidget,
+          );
+        }
 
         await tester.runAsync(() async => pumpEventQueue(times: 40));
       },

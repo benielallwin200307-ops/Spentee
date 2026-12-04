@@ -336,7 +336,6 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
 
   Widget _buildReplayTourButton(BuildContext context) {
     final appState = AppStateScope.maybeOf(context);
-    final lang = appState?.selectedLanguage ?? 'English';
     return InkWell(
       key: const ValueKey('help_replay_tour_button'),
       onTap: () {
@@ -366,7 +365,7 @@ class _HelpSupportScreenState extends State<HelpSupportScreen> {
             const SizedBox(width: 8),
             Flexible(
               child: Text(
-                AppTourStrings.replayTitle(lang),
+                AppTourStrings.replayTitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(

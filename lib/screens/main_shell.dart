@@ -258,7 +258,6 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final appState = AppStateScope.of(context);
     // Map nav indices skipping 2 (Add button)
     final screens = [
       HomeScreen(
@@ -396,7 +395,6 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
               stepIndex: _tourStepIndex,
               totalSteps: AppTourStrings.steps.length,
               targetRect: _activeTargetRect,
-              language: appState.selectedLanguage,
               stepSpec: AppTourStrings.steps[_tourStepIndex],
               onNext: _onTourNext,
               onBack: _onTourBack,

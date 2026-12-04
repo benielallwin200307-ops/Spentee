@@ -590,6 +590,70 @@ class RoastLibrary {
     );
   }
 
+  /// Special state: Zero net spending this month (e.g. previous-month history or refunds offset expenses).
+  static RoastItem getZeroMonthSpendRoast(
+    String language, {
+    RoastIntensity intensity = RoastIntensity.savage,
+  }) {
+    final canon = normalizeLanguage(language);
+    final texts = {
+      'English':
+          "Zero net spending recorded this month! Your wallet is taking a well-earned breather. 🧘✨",
+      'Tamil':
+          "Indha maasam net selavu onnum illa! Unga wallet nalla rest edukkudhu. 🧘✨",
+      'Telugu':
+          "Ee nela net kharchu emi ledu! Mee wallet happy ga rest theeskuntondi. 🧘✨",
+      'Hindi':
+          "Is mahine abhi tak koi net kharch nahi hua! Aapka wallet chain ki saans le raha hai. 🧘✨",
+      'Malayalam':
+          "Ee maasam net chelavu onnumilla! Ningale wallet sukhamayi vishramikkunnu. 🧘✨",
+      'Kannada':
+          "Ee tingalu net kharchu enu illa! Nimma wallet nemmadiyagi rest madtide. 🧘✨",
+    };
+
+    return RoastItem(
+      id: 'r_zero_month_spend',
+      language: canon,
+      text: texts[canon] ?? texts['English']!,
+      category: 'Disciplined',
+      mascotEmoji: '🧘',
+      situation: RoastCategory.disciplinedFrugal,
+      intensity: intensity,
+    );
+  }
+
+  /// Special state: Zero spending today while monthly history exists.
+  static RoastItem getZeroTodaySpendRoast(
+    String language, {
+    RoastIntensity intensity = RoastIntensity.savage,
+  }) {
+    final canon = normalizeLanguage(language);
+    final texts = {
+      'English':
+          "No spending recorded today! Keeping that wallet closed looks great on you. 🧘💚",
+      'Tamil':
+          "Innaiku oru paisa kooda selavu illa! Wallet-ah tight-ah vechirukkinga, super! 🧘💚",
+      'Telugu':
+          "Eeroju okka rupee kooda kharchu ledu! Mee control super ga undi! 🧘💚",
+      'Hindi':
+          "Aaj ek rupaya bhi kharch nahi hua! Wallet par yeh control kamaal ka hai. 🧘💚",
+      'Malayalam':
+          "Innu oru roopa polum chelavilla! Ningale self-control adipoliyaanu! 🧘💚",
+      'Kannada':
+          "Ivattu ondu rupaayi kooda kharchu illa! Nimma control tumba chennagide! 🧘💚",
+    };
+
+    return RoastItem(
+      id: 'r_zero_today_spend',
+      language: canon,
+      text: texts[canon] ?? texts['English']!,
+      category: 'Disciplined',
+      mascotEmoji: '🧘',
+      situation: RoastCategory.disciplinedFrugal,
+      intensity: intensity,
+    );
+  }
+
   /// Special state: Insufficient transaction history (e.g. fewer than 3 records).
   static RoastItem getInsufficientHistoryRoast(
     String language, {

@@ -394,9 +394,8 @@ class ProfileScreen extends StatelessWidget {
                     icon: Icons.explore_rounded,
                     iconBg: const Color(0xFF072B36),
                     iconColor: AppTheme.primaryMint,
-                    title: AppTourStrings.replayTitle(appState.selectedLanguage),
-                    subtitle:
-                        AppTourStrings.replaySubtitle(appState.selectedLanguage),
+                    title: AppTourStrings.replayTitle,
+                    subtitle: AppTourStrings.replaySubtitle,
                     onTap: () {
                       if (onReplayTour != null) {
                         onReplayTour!();

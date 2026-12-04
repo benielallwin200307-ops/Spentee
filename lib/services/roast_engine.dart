@@ -50,7 +50,9 @@ class RoastCalculationData {
 
   final bool hasGoalReached;
   final int totalTransactionCount;
+  final int activeTransactionCount;
   final int validExpenseCount;
+  final double allTimeIncome;
 
   const RoastCalculationData({
     required this.todayExpense,
@@ -84,7 +86,9 @@ class RoastCalculationData {
     required this.allBudgetsRespected,
     required this.hasGoalReached,
     required this.totalTransactionCount,
+    this.activeTransactionCount = 0,
     required this.validExpenseCount,
+    this.allTimeIncome = 0.0,
   });
 
   /// Formats currency with commas and proper precision (e.g. ₹3,200).
@@ -168,6 +172,18 @@ class RoastCalculationData {
     final categorySumsToday =
         Map<String, double>.from(todayCalc.categoryExpenses);
 
+    // Build normalized lookup so budget checks stay reconciled with refunds.
+    final Map<String, double> normMonthCategorySums = {};
+    categorySumsMonth.forEach((cat, amt) {
+      final norm = Budget.normalizeCategory(cat);
+      normMonthCategorySums[norm] = (normMonthCategorySums[norm] ?? 0.0) + amt;
+    });
+
+    double netBudgetSpentForMonth(Budget b) {
+      if (thisMonthExpense <= 0.000001) return 0.0;
+      return normMonthCategorySums[Budget.normalizeCategory(b.category)] ?? 0.0;
+    }
+
     int smallPurchasesCount = 0;
     double smallPurchasesAmount = 0.0;
     double largestImpulse = 0.0;
@@ -236,7 +252,7 @@ class RoastCalculationData {
     bool hasBudgetOverrun = false;
 
     for (final b in activeBudgets) {
-      final spent = b.calculateSpent(transactions);
+      final spent = netBudgetSpentForMonth(b);
       if (b.limitAmount > 0) {
         final ratio = spent / b.limitAmount;
         if (spent > b.limitAmount) {
@@ -300,7 +316,9 @@ class RoastCalculationData {
       allBudgetsRespected: activeBudgets.isNotEmpty && !hasBudgetOverrun,
       hasGoalReached: goalReached,
       totalTransactionCount: allCalc.activeTransactionCount,
+      activeTransactionCount: allCalc.activeTransactionCount,
       validExpenseCount: allCalc.validExpenseCount,
+      allTimeIncome: allCalc.totalIncome,
     );
   }
 }
@@ -315,6 +333,49 @@ class DynamicRoastEngine {
   /// Default friendly onboarding roast when user has insufficient transaction history.
   static const String onboardingRoastText =
       "Your wallet is looking suspiciously peaceful. Add a few transactions and let's see your money story!";
+
+  /// Returns true when the account has sufficient verified transaction context
+  /// to schedule spending-aware AI roast notifications without fabricating data.
+  static bool hasValidTransactionContext(
+    List<Transaction> transactions, {
+    DateTime? referenceDate,
+  }) {
+    if (transactions.isEmpty) return false;
+    final allCalc = FinancialCalculator.compute(transactions: transactions);
+    return allCalc.activeTransactionCount >= 3 && allCalc.validExpenseCount > 0;
+  }
+
+  /// Generates a roast intended for a scheduled notification firing at
+  /// [referenceDate]. Returns `null` when transaction context is missing or
+  /// insufficient so misleading notifications are never scheduled.
+  static RoastItem? generateNotificationRoast({
+    required List<Transaction> transactions,
+    List<Budget> budgets = const [],
+    List<SavingsGoal> savingsGoals = const [],
+    String? previousRoastText,
+    String? previousRoastId,
+    List<String>? recentRoastIds,
+    String language = 'English',
+    String currencySymbol = '₹',
+    RoastIntensity intensity = RoastIntensity.savage,
+    DateTime? referenceDate,
+  }) {
+    if (!hasValidTransactionContext(transactions, referenceDate: referenceDate)) {
+      return null;
+    }
+    return generateRoast(
+      transactions: transactions,
+      budgets: budgets,
+      savingsGoals: savingsGoals,
+      previousRoastText: previousRoastText,
+      previousRoastId: previousRoastId,
+      recentRoastIds: recentRoastIds,
+      language: language,
+      currencySymbol: currencySymbol,
+      intensity: intensity,
+      referenceDate: referenceDate,
+    );
+  }
 
   /// Selects a personalized roast based on the user's actual on-device financial behavior,
   /// selected intensity level, and selected language, applying anti-repetition guards.
@@ -401,14 +462,37 @@ class DynamicRoastEngine {
       referenceDate: referenceDate,
     );
 
+    if (calc.activeTransactionCount == 0) {
+      return [RoastLibrary.getOnboardingRoast(canonLang, intensity: intensity)];
+    }
+
     // 2. Income only state: Has recorded income, but no expenses to roast
-    if (calc.validExpenseCount == 0 && calc.thisMonthIncome > 0) {
+    if (calc.validExpenseCount == 0 &&
+        (calc.thisMonthIncome > 0 || calc.allTimeIncome > 0)) {
       return [RoastLibrary.getIncomeOnlyRoast(canonLang, intensity: intensity)];
     }
 
-    // 3. Insufficient transaction history (< 3 transactions or 0 valid expenses)
-    if (calc.totalTransactionCount < 3 || calc.validExpenseCount == 0) {
-      return [RoastLibrary.getInsufficientHistoryRoast(canonLang, intensity: intensity)];
+    // 3. Insufficient transaction history (< 3 active transactions or 0 valid expenses)
+    if (calc.activeTransactionCount < 3) {
+      return [
+        RoastLibrary.getInsufficientHistoryRoast(canonLang, intensity: intensity)
+      ];
+    }
+    if (calc.validExpenseCount == 0) {
+      return [
+        RoastLibrary.getZeroMonthSpendRoast(canonLang, intensity: intensity)
+      ];
+    }
+
+    // Refund-reconciled net spending helper for active month budgets
+    final normMonthCategorySums = <String, double>{};
+    calc.categorySumsMonth.forEach((cat, amt) {
+      final norm = Budget.normalizeCategory(cat);
+      normMonthCategorySums[norm] = (normMonthCategorySums[norm] ?? 0.0) + amt;
+    });
+    double netMonthBudgetSpent(Budget b) {
+      if (calc.thisMonthExpense <= 0.000001) return 0.0;
+      return normMonthCategorySums[Budget.normalizeCategory(b.category)] ?? 0.0;
     }
 
     // 4. Evaluate active situations and populate placeholder dictionaries
@@ -445,7 +529,7 @@ class DynamicRoastEngine {
       double bestDiff = 0.0;
       for (final b in activePeriodBudgets) {
         if (b.limitAmount <= 0) continue;
-        final spent = b.calculateSpent(transactions);
+        final spent = netMonthBudgetSpent(b);
         if (spent > b.limitAmount && (spent - b.limitAmount) > bestDiff) {
           bestDiff = spent - b.limitAmount;
           roastOverrunAmount = bestDiff;
@@ -470,7 +554,7 @@ class DynamicRoastEngine {
       double bestRatio = 0.0;
       for (final b in activePeriodBudgets) {
         if (b.limitAmount <= 0) continue;
-        final spent = b.calculateSpent(transactions);
+        final spent = netMonthBudgetSpent(b);
         final ratio = spent / b.limitAmount;
         if (spent <= b.limitAmount && ratio >= 0.8 && ratio > bestRatio) {
           bestRatio = ratio;
@@ -497,7 +581,7 @@ class DynamicRoastEngine {
     } else if (roastNearLimitBudget != null) {
       final placeholders = {
         'category': roastNearLimitBudget.category,
-        'amount': fmt(roastNearLimitBudget.calculateSpent(transactions)),
+        'amount': fmt(netMonthBudgetSpent(roastNearLimitBudget)),
         'budget': fmt(roastNearLimitBudget.limitAmount),
         'percentage': '${(roastNearLimitRatio * 100).round()}%',
         'budget_remaining': fmt(roastNearLimitRemaining),
@@ -507,7 +591,18 @@ class DynamicRoastEngine {
       situationContexts.add(MapEntry(RoastCategory.budgetOverspending, placeholders));
     }
 
-    // ── Priority 2: Category Dominance (Sensitive & ambiguous categories protected) ──
+    // Zero net spending this month & today (e.g. previous-month history only or
+    // expenses completely offset by refunds): return safe zero-spend feedback
+    // without claiming categories, amounts, or burn rates.
+    if (calc.thisMonthExpense <= 0.000001 &&
+        calc.todayExpense <= 0.000001 &&
+        situationContexts.isEmpty) {
+      return [
+        RoastLibrary.getZeroMonthSpendRoast(canonLang, intensity: intensity),
+      ];
+    }
+
+    // ── Priority 2: Category Dominance (Today first if spent today, else Month/Week) ──
     String pickSafeTopCategory(Map<String, double> sums) {
       String bestCat = '';
       double bestAmt = 0.0;
@@ -522,6 +617,197 @@ class DynamicRoastEngine {
         }
       });
       return bestCat;
+    }
+
+    void addCategoryContexts(
+      String catName,
+      double catAmt,
+      double catRatio,
+      String periodStr, {
+      bool allowAmountOnly = false,
+    }) {
+      if (catName.isEmpty || catAmt <= 0.000001) return;
+      final lowerCat = catName.toLowerCase();
+
+      // Food & Dining
+      final isFood = lowerCat.contains('food') ||
+          lowerCat.contains('dining') ||
+          lowerCat.contains('restaurant') ||
+          lowerCat.contains('swiggy') ||
+          lowerCat.contains('zomato') ||
+          lowerCat.contains('cafe');
+      if (isFood &&
+          (catRatio >= 0.20 || catAmt >= 1000 || (allowAmountOnly && catAmt > 0))) {
+        situationContexts.add(MapEntry(
+          RoastCategory.foodDining,
+          {'category': 'food', 'amount': fmt(catAmt), 'period': periodStr},
+        ));
+      }
+
+      // Shopping & Discretionary
+      final isShopping = lowerCat.contains('shop') ||
+          lowerCat.contains('cloth') ||
+          lowerCat.contains('fashion') ||
+          lowerCat.contains('retail') ||
+          lowerCat.contains('electronics') ||
+          lowerCat.contains('apparel');
+      if (isShopping &&
+          (catRatio >= 0.18 || catAmt >= 1000 || (allowAmountOnly && catAmt > 0))) {
+        final placeholders = {
+          'category': 'shopping',
+          'amount': fmt(catAmt),
+          'period': periodStr,
+        };
+        situationContexts.add(MapEntry(RoastCategory.shopping, placeholders));
+        situationContexts.add(
+            MapEntry(RoastCategory.shoppingDiscretionary, placeholders));
+      }
+
+      // Commute & Transit
+      final isTransit = lowerCat.contains('trans') ||
+          lowerCat.contains('commute') ||
+          lowerCat.contains('cab') ||
+          lowerCat.contains('fuel') ||
+          lowerCat.contains('travel') ||
+          lowerCat.contains('uber') ||
+          lowerCat.contains('ola') ||
+          lowerCat.contains('metro');
+      if (isTransit &&
+          (catRatio >= 0.15 || catAmt >= 600 || (allowAmountOnly && catAmt > 0))) {
+        final placeholders = {
+          'category': 'transport',
+          'amount': fmt(catAmt),
+          'period': periodStr,
+        };
+        situationContexts
+            .add(MapEntry(RoastCategory.travelTransport, placeholders));
+        situationContexts.add(MapEntry(RoastCategory.transitFuel, placeholders));
+      }
+
+      // Entertainment & Subscriptions
+      final isEntertainment = lowerCat.contains('entert') ||
+          lowerCat.contains('movie') ||
+          lowerCat.contains('game') ||
+          lowerCat.contains('cinema') ||
+          lowerCat.contains('concert');
+      if (isEntertainment &&
+          (catRatio >= 0.12 || catAmt >= 500 || (allowAmountOnly && catAmt > 0))) {
+        situationContexts.add(MapEntry(
+          RoastCategory.entertainment,
+          {
+            'category': 'entertainment',
+            'amount': fmt(catAmt),
+            'period': periodStr,
+          },
+        ));
+      }
+
+      final isSubs = lowerCat.contains('subscript') ||
+          lowerCat.contains('stream') ||
+          lowerCat.contains('netflix') ||
+          lowerCat.contains('prime') ||
+          lowerCat.contains('hotstar') ||
+          lowerCat.contains('spotify');
+      if (isSubs) {
+        final placeholders = {
+          'category': 'subscriptions',
+          'amount': fmt(catAmt),
+          'period': periodStr,
+        };
+        situationContexts
+            .add(MapEntry(RoastCategory.subscriptions, placeholders));
+        situationContexts
+            .add(MapEntry(RoastCategory.recurringSubs, placeholders));
+      }
+
+      // Groceries
+      final isGroceries = lowerCat.contains('grocer') ||
+          lowerCat.contains('supermarket') ||
+          lowerCat.contains('vegetable') ||
+          lowerCat.contains('market');
+      if (isGroceries &&
+          (catRatio >= 0.15 || catAmt >= 1000 || (allowAmountOnly && catAmt > 0))) {
+        situationContexts.add(MapEntry(
+          RoastCategory.groceries,
+          {
+            'category': 'groceries',
+            'amount': fmt(catAmt),
+            'period': periodStr,
+          },
+        ));
+      }
+
+      // Lifestyle & Self-care (never match medical/healthcare or sensitive categories)
+      final isLifestyle = !SensitiveSpendingClassifier.isSensitiveCategory(
+            catName,
+            transactions: transactions,
+          ) &&
+          (lowerCat.contains('life') ||
+              lowerCat.contains('spa') ||
+              lowerCat.contains('salon') ||
+              lowerCat.contains('beauty'));
+      if (isLifestyle) {
+        situationContexts.add(MapEntry(
+          RoastCategory.lifestyle,
+          {
+            'category': 'lifestyle',
+            'amount': fmt(catAmt),
+            'period': periodStr,
+          },
+        ));
+      }
+
+      // Online Shopping
+      final isOnline = lowerCat.contains('amazon') ||
+          lowerCat.contains('flipkart') ||
+          lowerCat.contains('myntra') ||
+          lowerCat.contains('online');
+      if (isOnline) {
+        situationContexts.add(MapEntry(
+          RoastCategory.onlineShopping,
+          {
+            'category': 'online shopping',
+            'amount': fmt(catAmt),
+            'period': periodStr,
+          },
+        ));
+      }
+
+      // Category Heavy (> 30% spent in one category)
+      if (catRatio >= 0.30 && (catAmt >= 1000 || allowAmountOnly)) {
+        final placeholders = {
+          'category': catName,
+          'amount': fmt(catAmt),
+          'percentage': '${(catRatio * 100).round()}%',
+          'period': periodStr,
+        };
+        situationContexts.add(
+            MapEntry(RoastCategory.highSpendingCategories, placeholders));
+        situationContexts.add(MapEntry(RoastCategory.categoryHeavy, placeholders));
+      }
+    }
+
+    // Prioritize today's actual transactions whenever the user spent money today.
+    final bool hasTodaySpend = calc.todayExpense > 0.000001;
+    if (hasTodaySpend) {
+      final safeTopTodayCat = pickSafeTopCategory(calc.categorySumsToday);
+      if (safeTopTodayCat.isNotEmpty) {
+        final todayCatAmt = calc.categorySumsToday[safeTopTodayCat] ?? 0.0;
+        final todayRatio = (todayCatAmt / calc.todayExpense).clamp(0.0, 1.0);
+        addCategoryContexts(
+          safeTopTodayCat,
+          todayCatAmt,
+          todayRatio,
+          'today',
+          allowAmountOnly: true,
+        );
+        if (calc.todayExpense >= 500) {
+          situationContexts.add(MapEntry(
+            RoastCategory.spendingSpike,
+            {'amount': fmt(calc.todayExpense), 'period': 'today'},
+          ));
+        }
+      }
     }
 
     final safeTopMonthCat = pickSafeTopCategory(calc.categorySumsMonth);
@@ -539,168 +825,7 @@ class DynamicRoastEngine {
             ? (activeTopAmt / calc.thisWeekExpense).clamp(0.0, 1.0)
             : 0.0);
     final periodStr = safeTopMonthCat.isNotEmpty ? 'this month' : 'this week';
-    final lowerCat = activeTopCat.toLowerCase();
-
-    // Food & Dining
-    final isFood = lowerCat.contains('food') ||
-        lowerCat.contains('dining') ||
-        lowerCat.contains('restaurant') ||
-        lowerCat.contains('swiggy') ||
-        lowerCat.contains('zomato') ||
-        lowerCat.contains('cafe');
-    if (isFood && (activeTopRatio >= 0.20 || activeTopAmt >= 1000)) {
-      situationContexts.add(MapEntry(
-        RoastCategory.foodDining,
-        {
-          'category': 'food',
-          'amount': fmt(activeTopAmt),
-          'period': periodStr,
-        },
-      ));
-    }
-
-    // Shopping & Discretionary
-    final isShopping = lowerCat.contains('shop') ||
-        lowerCat.contains('cloth') ||
-        lowerCat.contains('fashion') ||
-        lowerCat.contains('retail') ||
-        lowerCat.contains('electronics') ||
-        lowerCat.contains('apparel');
-    if (isShopping && (activeTopRatio >= 0.18 || activeTopAmt >= 1000)) {
-      final placeholders = {
-        'category': 'shopping',
-        'amount': fmt(activeTopAmt),
-        'period': periodStr,
-      };
-      situationContexts.add(MapEntry(RoastCategory.shopping, placeholders));
-      situationContexts.add(MapEntry(RoastCategory.shoppingDiscretionary, placeholders));
-    }
-
-    // Commute & Transit
-    final isTransit = lowerCat.contains('trans') ||
-        lowerCat.contains('commute') ||
-        lowerCat.contains('cab') ||
-        lowerCat.contains('fuel') ||
-        lowerCat.contains('travel') ||
-        lowerCat.contains('uber') ||
-        lowerCat.contains('ola') ||
-        lowerCat.contains('metro');
-    if (isTransit && (activeTopRatio >= 0.15 || activeTopAmt >= 600)) {
-      final placeholders = {
-        'category': 'transport',
-        'amount': fmt(activeTopAmt),
-        'period': periodStr,
-      };
-      situationContexts.add(MapEntry(RoastCategory.travelTransport, placeholders));
-      situationContexts.add(MapEntry(RoastCategory.transitFuel, placeholders));
-    }
-
-    // Entertainment & Subscriptions
-    final isEntertainment = lowerCat.contains('entert') ||
-        lowerCat.contains('movie') ||
-        lowerCat.contains('game') ||
-        lowerCat.contains('cinema') ||
-        lowerCat.contains('concert');
-    if (isEntertainment && (activeTopRatio >= 0.12 || activeTopAmt >= 500)) {
-      situationContexts.add(MapEntry(
-        RoastCategory.entertainment,
-        {
-          'category': 'entertainment',
-          'amount': fmt(activeTopAmt),
-          'period': periodStr,
-        },
-      ));
-    }
-
-    final isSubs = lowerCat.contains('subscript') ||
-        lowerCat.contains('stream') ||
-        lowerCat.contains('netflix') ||
-        lowerCat.contains('prime') ||
-        lowerCat.contains('hotstar') ||
-        lowerCat.contains('spotify');
-    if (isSubs) {
-      situationContexts.add(MapEntry(
-        RoastCategory.subscriptions,
-        {
-          'category': 'subscriptions',
-          'amount': fmt(activeTopAmt),
-          'period': periodStr,
-        },
-      ));
-      situationContexts.add(MapEntry(
-        RoastCategory.recurringSubs,
-        {
-          'category': 'subscriptions',
-          'amount': fmt(activeTopAmt),
-          'period': periodStr,
-        },
-      ));
-    }
-
-    // Groceries
-    final isGroceries = lowerCat.contains('grocer') ||
-        lowerCat.contains('supermarket') ||
-        lowerCat.contains('vegetable') ||
-        lowerCat.contains('market');
-    if (isGroceries && (activeTopRatio >= 0.15 || activeTopAmt >= 1000)) {
-      situationContexts.add(MapEntry(
-        RoastCategory.groceries,
-        {
-          'category': 'groceries',
-          'amount': fmt(activeTopAmt),
-          'period': periodStr,
-        },
-      ));
-    }
-
-    // Lifestyle & Self-care (never match medical/healthcare or sensitive categories)
-    final isLifestyle = activeTopCat.isNotEmpty &&
-        !SensitiveSpendingClassifier.isSensitiveCategory(
-          activeTopCat,
-          transactions: transactions,
-        ) &&
-        (lowerCat.contains('life') ||
-            lowerCat.contains('spa') ||
-            lowerCat.contains('salon') ||
-            lowerCat.contains('beauty'));
-    if (isLifestyle) {
-      situationContexts.add(MapEntry(
-        RoastCategory.lifestyle,
-        {
-          'category': 'lifestyle',
-          'amount': fmt(activeTopAmt),
-          'period': periodStr,
-        },
-      ));
-    }
-
-    // Online Shopping
-    final isOnline = lowerCat.contains('amazon') ||
-        lowerCat.contains('flipkart') ||
-        lowerCat.contains('myntra') ||
-        lowerCat.contains('online');
-    if (isOnline) {
-      situationContexts.add(MapEntry(
-        RoastCategory.onlineShopping,
-        {
-          'category': 'online shopping',
-          'amount': fmt(activeTopAmt),
-          'period': periodStr,
-        },
-      ));
-    }
-
-    // Category Heavy (> 30% spent in one category)
-    if (activeTopRatio >= 0.30 && activeTopAmt >= 1000) {
-      final placeholders = {
-        'category': activeTopCat,
-        'amount': fmt(activeTopAmt),
-        'percentage': '${(activeTopRatio * 100).round()}%',
-        'period': periodStr,
-      };
-      situationContexts.add(MapEntry(RoastCategory.highSpendingCategories, placeholders));
-      situationContexts.add(MapEntry(RoastCategory.categoryHeavy, placeholders));
-    }
+    addCategoryContexts(activeTopCat, activeTopAmt, activeTopRatio, periodStr);
 
     // ── Priority 3: Frequent Small Purchases ────────────────────────────────
     if (calc.smallPurchasesCount >= 3) {
@@ -810,6 +935,31 @@ class DynamicRoastEngine {
 
     // ── Priority 5: Candidate Assembly ──────────────────────────────────────
     final candidates = <RoastItem>[];
+    final englishBaseById = {
+      for (final d in RoastLibrary.allBaseRoasts)
+        d.id: d.translations['English'] ?? ''
+    };
+    final dailyOrTodayPattern = RegExp(r'\b(today|daily)\b', caseSensitive: false);
+
+    bool isSafeForCurrentSpendState(RoastItem item) {
+      if (hasTodaySpend) return true;
+      if (item.situation == RoastCategory.disciplinedFrugal ||
+          item.id == 'r_zero_today_spend' ||
+          item.id == 'r_zero_month_spend') {
+        return true;
+      }
+      final englishText = englishBaseById[item.id] ?? '';
+      return !dailyOrTodayPattern.hasMatch(item.text) &&
+          !dailyOrTodayPattern.hasMatch(englishText);
+    }
+
+    // When the user has not spent money today (but has verified monthly data),
+    // include a clear zero-spend-today option alongside month-level summaries.
+    if (!hasTodaySpend && calc.thisMonthExpense > 0.000001) {
+      candidates.add(
+        RoastLibrary.getZeroTodaySpendRoast(canonLang, intensity: intensity),
+      );
+    }
 
     for (final entry in situationContexts) {
       final sit = entry.key;
@@ -820,7 +970,10 @@ class DynamicRoastEngine {
       for (final tmpl in matchingTemplates) {
         if (tmpl.hasAllPlaceholdersFor(placeholders) &&
             !candidates.any((c) => c.id == tmpl.id)) {
-          candidates.add(tmpl.populate(placeholders));
+          final populated = tmpl.populate(placeholders);
+          if (isSafeForCurrentSpendState(populated)) {
+            candidates.add(populated);
+          }
         }
       }
 
@@ -829,7 +982,10 @@ class DynamicRoastEngine {
         if (r.situation == sit &&
             r.hasAllPlaceholdersFor(placeholders) &&
             !candidates.any((c) => c.id == r.id)) {
-          candidates.add(r.populate(placeholders));
+          final populated = r.populate(placeholders);
+          if (isSafeForCurrentSpendState(populated)) {
+            candidates.add(populated);
+          }
         }
       }
     }
@@ -847,12 +1003,20 @@ class DynamicRoastEngine {
         RoastCategory.monthlySpendingBehaviour,
       };
       final safeFallbacks = langStaticRoasts
-          .where((r) => neutralSituations.contains(r.situation))
+          .where((r) =>
+              neutralSituations.contains(r.situation) &&
+              isSafeForCurrentSpendState(r))
           .toList();
       if (safeFallbacks.isNotEmpty) {
         candidates.addAll(safeFallbacks);
+      } else if (!hasTodaySpend && calc.thisMonthExpense > 0.000001) {
+        candidates.add(
+          RoastLibrary.getZeroTodaySpendRoast(canonLang, intensity: intensity),
+        );
       } else {
-        candidates.add(RoastLibrary.getOnboardingRoast(canonLang, intensity: intensity));
+        candidates.add(
+          RoastLibrary.getZeroMonthSpendRoast(canonLang, intensity: intensity),
+        );
       }
     }
 

@@ -322,64 +322,85 @@ class AppState extends ChangeNotifier {
     // Listen to Firebase auth state changes to keep session synchronized
     try {
       AuthService.instance.authStateChanges.listen((user) async {
-        if (user == null && _isAuthenticated && !_userUid.startsWith('local_')) {
-          _isAuthenticated = false;
-          _userUid = '';
-          _transactions.clear();
-          _openingBalance = 0.0;
-          _openingBalanceUpdatedAt = null;
-          _balance = 0.0;
-          _budgets.clear();
-          _initializedBudgetMonths.clear();
+      if (user == null && _isAuthenticated && !_userUid.startsWith('local_')) {
+        if (_userUid.isNotEmpty) {
+          _saveUserPrefsToProfile(_userUid);
+        }
+        try {
+          await NotificationService.instance.cancelAll();
+        } catch (e) {
+          debugPrint('Notification cancel error on auth sign-out: $e');
+        }
+        _isAuthenticated = false;
+        _requiresEmailVerification = false;
+        _userUid = '';
+        _transactions.clear();
+        _openingBalance = 0.0;
+        _openingBalanceUpdatedAt = null;
+        _balance = 0.0;
+        _budgets.clear();
+        _initializedBudgetMonths.clear();
+        _viewedBudgetSummaryMonths.clear();
+        _hasCompletedAppTour = false;
+        _appTourResumeStep = 0;
+        _tourReplayRequested = false;
+        _savingsGoals.clear();
+        _debts.clear();
+        _resetUserNotificationAndRoastState();
+        _resetCategoriesToDefaults();
+        SyncService.instance.stopListening();
+        refreshRoast();
+        notifyListeners();
+      } else if (user != null) {
+        final bool isDifferentUser = (!_isAuthenticated || _userUid != user.uid);
+        final String prevUid = _userUid;
+        if (isDifferentUser && prevUid.isNotEmpty) {
+          _saveUserPrefsToProfile(prevUid);
+        }
+        _isAuthenticated = true;
+        _requiresEmailVerification =
+            AuthService.shouldEnforceVerificationForUser(user);
+        _userUid = user.uid;
+        _userEmail = user.email ?? _userEmail;
+        if (user.displayName != null && user.displayName!.isNotEmpty) {
+          _userName = user.displayName!;
+        }
+        if (_userProfiles.containsKey(user.uid) &&
+            _userProfiles[user.uid]['selectedMascot'] != null) {
+          _selectedMascot = _userProfiles[user.uid]['selectedMascot'];
+          _userGender = _selectedMascot;
+        }
+        if (isDifferentUser) {
+          try {
+            await NotificationService.instance.cancelAll();
+          } catch (e) {
+            debugPrint('Notification cancel error on user switch: $e');
+          }
+          _loadUserPrefsFromProfile(user.uid);
           _viewedBudgetSummaryMonths.clear();
           _hasCompletedAppTour = false;
           _appTourResumeStep = 0;
           _tourReplayRequested = false;
-          _savingsGoals.clear();
-          _debts.clear();
           _resetCategoriesToDefaults();
-          SyncService.instance.stopListening();
-          refreshRoast();
-          notifyListeners();
-        } else if (user != null) {
-          final bool isDifferentUser = (!_isAuthenticated || _userUid != user.uid);
-          _isAuthenticated = true;
-          _requiresEmailVerification =
-              AuthService.shouldEnforceVerificationForUser(user);
-          _userUid = user.uid;
-          _userEmail = user.email ?? _userEmail;
-          if (user.displayName != null && user.displayName!.isNotEmpty) {
-            _userName = user.displayName!;
-          }
-          if (_userProfiles.containsKey(user.uid) &&
-              _userProfiles[user.uid]['selectedMascot'] != null) {
-            _selectedMascot = _userProfiles[user.uid]['selectedMascot'];
-            _userGender = _selectedMascot;
-          }
-          if (isDifferentUser) {
-            _viewedBudgetSummaryMonths.clear();
-            _hasCompletedAppTour = false;
-            _appTourResumeStep = 0;
-            _tourReplayRequested = false;
-            _resetCategoriesToDefaults();
-            if (!_requiresEmailVerification) {
-              await _promoteOfflineData(user.uid);
-            }
-            await loadTransactionsFromStorage();
-            await loadBudgetsFromStorage();
-            await loadAppTourFromStorage();
-            await loadSavingsGoalsFromStorage();
-            await loadDebtsFromStorage();
-            await loadCategoriesFromStorage();
-            await loadChatSessionsFromDisk();
-            await ensureMonthlyBudgetsInitialized();
-            refreshRoast();
-            notifyListeners();
-          }
           if (!_requiresEmailVerification) {
-            _initSync();
+            await _promoteOfflineData(user.uid);
           }
+          await loadTransactionsFromStorage();
+          await loadBudgetsFromStorage();
+          await loadAppTourFromStorage();
+          await loadSavingsGoalsFromStorage();
+          await loadDebtsFromStorage();
+          await loadCategoriesFromStorage();
+          await loadChatSessionsFromDisk();
+          await ensureMonthlyBudgetsInitialized();
+          refreshRoast();
+          rescheduleNotifications();
+          notifyListeners();
         }
+        if (!_requiresEmailVerification) {
+          _initSync();
+        }
+      }
       });
     } catch (e) {
       debugPrint('Auth listener init error: $e');
@@ -405,6 +426,7 @@ class AppState extends ChangeNotifier {
         await _promoteOfflineData(_userUid);
         _initSync();
       }
+      rescheduleNotifications();
       notifyListeners();
     }
     return verified;
@@ -848,10 +870,21 @@ class AppState extends ChangeNotifier {
     _userEmail = email;
     _userGender = gender;
     _selectedMascot = gender;
-    _isAuthenticated = true;
+    final String previousUid = _userUid;
     final targetUid = uid ?? _userUid;
+    final bool isSwitchingUser = targetUid.isNotEmpty && targetUid != previousUid;
+    if (isSwitchingUser && previousUid.isNotEmpty) {
+      _saveUserPrefsToProfile(previousUid);
+    }
+    _isAuthenticated = true;
     if (targetUid.isNotEmpty) {
-      if (targetUid != _userUid) {
+      if (isSwitchingUser) {
+        try {
+          await NotificationService.instance.cancelAll();
+        } catch (e) {
+          debugPrint('Notification cancel error on user switch: $e');
+        }
+        _loadUserPrefsFromProfile(targetUid);
         _viewedBudgetSummaryMonths.clear();
         _hasCompletedAppTour = false;
         _appTourResumeStep = 0;
@@ -873,6 +906,7 @@ class AppState extends ChangeNotifier {
         existing['hasCompletedOnboarding'] = true;
       }
       _userProfiles[targetUid] = existing;
+      _saveUserPrefsToProfile(targetUid);
     }
     await loadTransactionsFromStorage();
     await loadBudgetsFromStorage();
@@ -885,6 +919,7 @@ class AppState extends ChangeNotifier {
       await saveAppTourToStorage();
     }
     refreshRoast();
+    rescheduleNotifications();
     notifyListeners();
     await saveToStorage();
     if (!verificationPending) {
@@ -917,6 +952,10 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    final outgoingUid = _userUid;
+    if (outgoingUid.isNotEmpty) {
+      _saveUserPrefsToProfile(outgoingUid);
+    }
     SyncService.instance.stopListening();
     try {
       await NotificationService.instance.cancelAll();
@@ -946,7 +985,7 @@ class AppState extends ChangeNotifier {
     _chatMessages.clear();
     _chatHistorySessions.clear();
     _userConsentedToDataAnalysis = false;
-    _recentRoastIds.clear();
+    _resetUserNotificationAndRoastState();
     _resetCategoriesToDefaults();
     refreshRoast();
     notifyListeners();
@@ -1026,8 +1065,8 @@ class AppState extends ChangeNotifier {
     _chatMessages.clear();
     _chatHistorySessions.clear();
     _userConsentedToDataAnalysis = false;
+    _resetUserNotificationAndRoastState();
     _resetCategoriesToDefaults();
-    _recentRoastIds.clear();
     refreshRoast();
 
     // Save clean state to disk
@@ -1108,6 +1147,9 @@ class AppState extends ChangeNotifier {
 
   Future<void> saveToStorage() async {
     try {
+      if (_userUid.isNotEmpty) {
+        _saveUserPrefsToProfile(_userUid);
+      }
       final file = await _getStorageFile();
       if (file == null) return;
       final data = {
@@ -1275,6 +1317,15 @@ class AppState extends ChangeNotifier {
         _userUid = '';
       }
 
+      if (_isAuthenticated &&
+          _userUid.isNotEmpty &&
+          _userProfiles[_userUid] is Map &&
+          ((_userProfiles[_userUid] as Map).containsKey('notifications') ||
+              (_userProfiles[_userUid] as Map).containsKey('notificationTime') ||
+              (_userProfiles[_userUid] as Map).containsKey('roastIntensity') ||
+              (_userProfiles[_userUid] as Map).containsKey('recentRoastIds'))) {
+        _loadUserPrefsFromProfile(_userUid);
+      }
       if (_isAuthenticated && _userUid.isNotEmpty && !_userUid.startsWith('local_')) {
         await _promoteOfflineData(_userUid);
       }
@@ -1346,12 +1397,12 @@ class AppState extends ChangeNotifier {
 
   void setNotificationTime(String time) {
     _notificationTime = time;
+    if (_userUid.isNotEmpty) {
+      _saveUserPrefsToProfile(_userUid);
+    }
     notifyListeners();
     saveToStorage();
-    // Reschedule daily reminder with the new time if it is enabled.
-    if (_notifications['daily'] == true) {
-      NotificationService.instance.scheduleDailyReminder(time);
-    }
+    rescheduleNotifications();
   }
 
   final Map<String, bool> _notifications = {
@@ -1363,9 +1414,71 @@ class AppState extends ChangeNotifier {
   };
   Map<String, bool> get notifications => Map.unmodifiable(_notifications);
 
+  void _resetUserNotificationAndRoastState() {
+    _notifications['daily'] = true;
+    _notifications['weekly'] = true;
+    _notifications['budget'] = true;
+    _notifications['roasts'] = true;
+    _notifications['puzzles'] = false;
+    _notificationTime = '22:00';
+    _roastIntensity = RoastIntensity.savage;
+    _recentRoastIds.clear();
+    _cachedRoast = null;
+    _roastCycleIndex = 0;
+  }
+
+  void _saveUserPrefsToProfile([String? uidOverride]) {
+    final targetUid = uidOverride ?? _userUid;
+    if (targetUid.isEmpty) return;
+    final existing = _userProfiles[targetUid] is Map
+        ? Map<String, dynamic>.from(_userProfiles[targetUid])
+        : <String, dynamic>{};
+    existing['notifications'] = Map<String, bool>.from(_notifications);
+    existing['notificationTime'] = _notificationTime;
+    existing['roastIntensity'] = _roastIntensity.name;
+    existing['recentRoastIds'] = List<String>.from(_recentRoastIds);
+    _userProfiles[targetUid] = existing;
+  }
+
+  void _loadUserPrefsFromProfile(String uid) {
+    _resetUserNotificationAndRoastState();
+    if (uid.isEmpty || _userProfiles[uid] is! Map) return;
+    final profile = _userProfiles[uid] as Map;
+    if (profile['notificationTime'] != null) {
+      final savedTime = profile['notificationTime'].toString().trim();
+      if (savedTime.isNotEmpty) {
+        _notificationTime = savedTime;
+      }
+    }
+    if (profile['notifications'] is Map) {
+      (profile['notifications'] as Map).forEach((k, v) {
+        if (v is bool) _notifications[k.toString()] = v;
+      });
+    }
+    if (profile['roastIntensity'] != null) {
+      _roastIntensity = RoastIntensity.values.firstWhere(
+        (e) => e.name == profile['roastIntensity'],
+        orElse: () => RoastIntensity.savage,
+      );
+    }
+    if (profile['recentRoastIds'] is List) {
+      _recentRoastIds.addAll(
+        (profile['recentRoastIds'] as List)
+            .map((e) => e.toString())
+            .where((e) => e.isNotEmpty),
+      );
+    }
+  }
+
+  bool get _canScheduleUserNotifications =>
+      _isAuthenticated && _userUid.isNotEmpty && !requiresEmailVerification;
+
   void toggleNotification(String key) {
     if (_notifications.containsKey(key)) {
       _notifications[key] = !_notifications[key]!;
+      if (_userUid.isNotEmpty) {
+        _saveUserPrefsToProfile(_userUid);
+      }
       notifyListeners();
       saveToStorage();
       _applyNotificationSchedule(key, _notifications[key]!);
@@ -1374,6 +1487,9 @@ class AppState extends ChangeNotifier {
 
   void setNotification(String key, bool value) {
     _notifications[key] = value;
+    if (_userUid.isNotEmpty) {
+      _saveUserPrefsToProfile(_userUid);
+    }
     notifyListeners();
     saveToStorage();
     _applyNotificationSchedule(key, value);
@@ -1394,22 +1510,54 @@ class AppState extends ChangeNotifier {
         if (v is bool) _notifications[k.toString()] = v;
       });
     }
+    if (_userUid.isNotEmpty) {
+      _saveUserPrefsToProfile(_userUid);
+    }
   }
 
   /// Schedule or cancel a single notification type based on [value].
   void _applyNotificationSchedule(String key, bool value) {
     final svc = NotificationService.instance;
+    if (!_canScheduleUserNotifications) {
+      if (svc.shouldRunReschedule) {
+        svc.cancelAll();
+      }
+      return;
+    }
     switch (key) {
       case 'daily':
         if (value) {
-          svc.scheduleDailyReminder(_notificationTime);
+          svc.scheduleDailyReminder(
+            _notificationTime,
+            _nowProvider(),
+            _userUid,
+          );
         } else {
           svc.cancel(NotifId.daily);
+        }
+        if (_notifications['roasts'] == true) {
+          svc.scheduleRoastReminders(
+            transactions: _transactions,
+            budgets: _budgets,
+            savingsGoals: _savingsGoals,
+            language: _selectedLanguage,
+            intensity: _roastIntensity,
+            recentRoastIds: _recentRoastIds,
+            enabled: true,
+            isAuthenticated: true,
+            accountUid: _userUid,
+            dailyEnabled: _notifications['daily'] == true,
+            dailyTime: _notificationTime,
+            nowOverride: _nowProvider(),
+          );
         }
         break;
       case 'weekly':
         if (value) {
-          svc.scheduleWeeklyReminder();
+          svc.scheduleWeeklyReminder(
+            nowOverride: _nowProvider(),
+            accountUid: _userUid,
+          );
         } else {
           svc.cancel(NotifId.weekly);
         }
@@ -1423,6 +1571,12 @@ class AppState extends ChangeNotifier {
             language: _selectedLanguage,
             intensity: _roastIntensity,
             recentRoastIds: _recentRoastIds,
+            enabled: true,
+            isAuthenticated: true,
+            accountUid: _userUid,
+            dailyEnabled: _notifications['daily'] == true,
+            dailyTime: _notificationTime,
+            nowOverride: _nowProvider(),
           );
         } else {
           svc.cancelRoastReminders();
@@ -1437,18 +1591,20 @@ class AppState extends ChangeNotifier {
 
   /// Re-applies all notifications with the current financial context.
   void rescheduleNotifications() {
-    if (NotificationService.instance.shouldRunReschedule) {
-      NotificationService.instance.rescheduleAll(
-        notifications: _notifications,
-        notificationTime: _notificationTime,
-        transactions: _transactions,
-        budgets: _budgets,
-        savingsGoals: _savingsGoals,
-        language: _selectedLanguage,
-        intensity: _roastIntensity,
-        recentRoastIds: _recentRoastIds,
-      );
-    }
+    if (!NotificationService.instance.shouldRunReschedule) return;
+    NotificationService.instance.rescheduleAll(
+      notifications: _notifications,
+      notificationTime: _notificationTime,
+      transactions: _transactions,
+      budgets: _budgets,
+      savingsGoals: _savingsGoals,
+      language: _selectedLanguage,
+      intensity: _roastIntensity,
+      recentRoastIds: _recentRoastIds,
+      isAuthenticated: _canScheduleUserNotifications,
+      accountUid: _userUid,
+      nowOverride: _nowProvider(),
+    );
   }
 
   // In-memory Transactions list (starts empty for genuine zero-data state)
@@ -3620,6 +3776,22 @@ class AppState extends ChangeNotifier {
   RoastItem? _cachedRoast;
   int _roastCycleIndex = 0;
   final List<String> _recentRoastIds = [];
+  List<String> get recentRoastIds => List.unmodifiable(_recentRoastIds);
+
+  void _recordRecentRoastId(String? id) {
+    if (!_isAuthenticated || id == null || id.isEmpty || id == 'r_onboarding') {
+      return;
+    }
+    _recentRoastIds.remove(id);
+    _recentRoastIds.add(id);
+    if (_recentRoastIds.length > 20) {
+      _recentRoastIds.removeAt(0);
+    }
+    if (_userUid.isNotEmpty) {
+      _saveUserPrefsToProfile(_userUid);
+    }
+    saveToStorage();
+  }
 
   RoastItem get currentRoast {
     if (_cachedRoast == null ||
@@ -3636,13 +3808,7 @@ class AppState extends ChangeNotifier {
         recentRoastIds: _recentRoastIds,
         referenceDate: _nowProvider(),
       );
-      if (_cachedRoast != null && _cachedRoast!.id.isNotEmpty) {
-        _recentRoastIds.add(_cachedRoast!.id);
-        if (_recentRoastIds.length > 20) {
-          _recentRoastIds.removeAt(0);
-        }
-        saveToStorage();
-      }
+      _recordRecentRoastId(_cachedRoast?.id);
     }
     return _cachedRoast!;
   }
@@ -3659,13 +3825,7 @@ class AppState extends ChangeNotifier {
       recentRoastIds: _recentRoastIds,
       referenceDate: _nowProvider(),
     );
-    if (_cachedRoast != null && _cachedRoast!.id.isNotEmpty) {
-      _recentRoastIds.add(_cachedRoast!.id);
-      if (_recentRoastIds.length > 20) {
-        _recentRoastIds.removeAt(0);
-      }
-      saveToStorage();
-    }
+    _recordRecentRoastId(_cachedRoast?.id);
     notifyListeners();
   }
 
@@ -3681,13 +3841,7 @@ class AppState extends ChangeNotifier {
     if (matching.isNotEmpty) {
       _roastCycleIndex = (_roastCycleIndex + 1) % matching.length;
       _cachedRoast = matching[_roastCycleIndex];
-      if (_cachedRoast != null && _cachedRoast!.id.isNotEmpty) {
-        _recentRoastIds.add(_cachedRoast!.id);
-        if (_recentRoastIds.length > 20) {
-          _recentRoastIds.removeAt(0);
-        }
-        saveToStorage();
-      }
+      _recordRecentRoastId(_cachedRoast?.id);
     } else {
       _cachedRoast = RoastLibrary.getOnboardingRoast(_selectedLanguage, intensity: _roastIntensity);
     }

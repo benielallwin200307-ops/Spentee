@@ -10,7 +10,6 @@ class AppTourOverlay extends StatelessWidget {
   final int stepIndex;
   final int totalSteps;
   final Rect? targetRect;
-  final String language;
   final AppTourStepSpec stepSpec;
   final VoidCallback onNext;
   final VoidCallback onBack;
@@ -22,7 +21,6 @@ class AppTourOverlay extends StatelessWidget {
     required this.stepIndex,
     required this.totalSteps,
     required this.targetRect,
-    required this.language,
     required this.stepSpec,
     required this.onNext,
     required this.onBack,
@@ -92,7 +90,6 @@ class AppTourOverlay extends StatelessWidget {
                 child: _AppTourTooltipCard(
                   stepIndex: stepIndex,
                   totalSteps: totalSteps,
-                  language: language,
                   stepSpec: stepSpec,
                   onNext: onNext,
                   onBack: onBack,
@@ -233,7 +230,6 @@ class _TooltipPositionDelegate extends SingleChildLayoutDelegate {
 class _AppTourTooltipCard extends StatelessWidget {
   final int stepIndex;
   final int totalSteps;
-  final String language;
   final AppTourStepSpec stepSpec;
   final VoidCallback onNext;
   final VoidCallback onBack;
@@ -243,7 +239,6 @@ class _AppTourTooltipCard extends StatelessWidget {
   const _AppTourTooltipCard({
     required this.stepIndex,
     required this.totalSteps,
-    required this.language,
     required this.stepSpec,
     required this.onNext,
     required this.onBack,
@@ -255,10 +250,9 @@ class _AppTourTooltipCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final isFirst = stepIndex <= 0;
     final isLast = stepIndex >= totalSteps - 1;
-    final title = AppTourStrings.stepTitle(language, stepSpec.targetId);
-    final body = AppTourStrings.stepDescription(language, stepSpec.targetId);
-    final stepText =
-        AppTourStrings.stepCounter(language, stepIndex + 1, totalSteps);
+    final title = AppTourStrings.stepTitle(stepSpec.targetId);
+    final body = AppTourStrings.stepDescription(stepSpec.targetId);
+    final stepText = AppTourStrings.stepCounter(stepIndex + 1, totalSteps);
 
     return Semantics(
       container: true,
@@ -336,7 +330,7 @@ class _AppTourTooltipCard extends StatelessWidget {
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                     child: Text(
-                      AppTourStrings.skipLabel(language),
+                      AppTourStrings.skipLabel,
                       style: const TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w700,
@@ -415,7 +409,7 @@ class _AppTourTooltipCard extends StatelessWidget {
                         ),
                       ),
                       child: Text(
-                        AppTourStrings.backLabel(language),
+                        AppTourStrings.backLabel,
                         style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
@@ -446,8 +440,8 @@ class _AppTourTooltipCard extends StatelessWidget {
                       children: [
                         Text(
                           isLast
-                              ? AppTourStrings.finishLabel(language)
-                              : AppTourStrings.nextLabel(language),
+                              ? AppTourStrings.finishLabel
+                              : AppTourStrings.nextLabel,
                           style: const TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w800,

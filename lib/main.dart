@@ -40,15 +40,25 @@ Future<void> main() async {
 
   // Initialize notification channels and reschedule saved reminders asynchronously in the background.
   NotificationService.instance.init().then((_) {
-    NotificationService.instance.rescheduleAll(
-      notifications: appState.notifications,
-      notificationTime: appState.notificationTime,
-      transactions: appState.transactions,
-      budgets: appState.budgets,
-      savingsGoals: appState.savingsGoals,
-      language: appState.selectedLanguage,
-      intensity: appState.roastIntensity,
-    );
+    if (appState.isAuthenticated &&
+        appState.userUid.isNotEmpty &&
+        !appState.requiresEmailVerification) {
+      NotificationService.instance.rescheduleAll(
+        notifications: appState.notifications,
+        notificationTime: appState.notificationTime,
+        transactions: appState.transactions,
+        budgets: appState.budgets,
+        savingsGoals: appState.savingsGoals,
+        language: appState.selectedLanguage,
+        intensity: appState.roastIntensity,
+        recentRoastIds: appState.recentRoastIds,
+        isAuthenticated: true,
+        accountUid: appState.userUid,
+        nowOverride: appState.currentDateTime,
+      );
+    } else {
+      NotificationService.instance.cancelAll();
+    }
   }).catchError((e) {
     debugPrint('NotificationService background init error: $e');
   });
@@ -85,6 +95,7 @@ class _SpenteeAppState extends State<SpenteeApp> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _appState.checkForNewMonthOnResume();
+      _appState.rescheduleNotifications();
     }
   }
 
