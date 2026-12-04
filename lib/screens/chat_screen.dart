@@ -26,7 +26,9 @@ import '../ads/ad_ids.dart';
 /// - Contextual Action Cards (Savings Plan, Budget Suggestion, Spend Review)
 /// - Capsule composer with attachment support and glowing neon send button
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key});
+  final bool isAdActive;
+
+  const ChatScreen({super.key, this.isAdActive = true});
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -835,7 +837,10 @@ class _ChatScreenState extends State<ChatScreen> {
 
             // Hide banner ad while typing so the keyboard & composer never overlap messages
             if (MediaQuery.viewInsetsOf(context).bottom == 0)
-              AdaptiveBannerAdWidget(adUnitId: getBannerAdUnitIdChat()),
+              AdaptiveBannerAdWidget(
+                adUnitId: getBannerAdUnitIdChat(),
+                isActive: widget.isAdActive,
+              ),
 
             // 4. Fixed Message Composer (Screen 8)
             _buildComposer(appState),

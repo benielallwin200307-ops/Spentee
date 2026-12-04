@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import '../services/ad_consent_service.dart';
 import '../services/app_tour_strings.dart';
 import '../services/auth_service.dart';
 import '../state/app_state.dart';
@@ -357,6 +358,45 @@ class ProfileScreen extends StatelessWidget {
                           ),
                           behavior: SnackBarBehavior.floating,
                         ),
+                      );
+                    },
+                  ),
+                  ListenableBuilder(
+                    listenable: AdConsentService.instance,
+                    builder: (context, _) {
+                      if (!AdConsentService.instance.isPrivacyOptionsRequired) {
+                        return const SizedBox.shrink();
+                      }
+                      return Column(
+                        children: [
+                          const _CardDivider(),
+                          _ProfileOptionTile(
+                            key: const ValueKey('ad_privacy_settings_tile'),
+                            icon: Icons.privacy_tip_outlined,
+                            iconBg: const Color(0xFF072B36),
+                            iconColor: const Color(0xFF00E5FF),
+                            title: 'Ad Privacy Settings',
+                            subtitle:
+                                'Manage your personalized ad consent choices.',
+                            onTap: () async {
+                              final errorMsg = await AdConsentService.instance
+                                  .showPrivacyOptionsForm();
+                              if (!context.mounted) return;
+                              if (errorMsg != null && errorMsg.isNotEmpty) {
+                                final messenger = ScaffoldMessenger.of(context);
+                                messenger.clearSnackBars();
+                                messenger.showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Unable to open ad privacy settings right now. Please try again later.',
+                                    ),
+                                    behavior: SnackBarBehavior.floating,
+                                  ),
+                                );
+                              }
+                            },
+                          ),
+                        ],
                       );
                     },
                   ),

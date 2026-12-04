@@ -13,6 +13,40 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
+val testAdmobAppId = "ca-app-pub-3940256099942544~3347511713"
+val admobAppIdPattern = Regex("^ca-app-pub-\\d+~\\d+$")
+
+fun resolveReleaseAdmobAppId(): String {
+    val prop = project.findProperty("ADMOB_RELEASE_APP_ID")?.toString()?.trim().orEmpty()
+    if (prop.isNotEmpty()) return prop
+    return System.getenv("ADMOB_RELEASE_APP_ID")?.trim().orEmpty()
+}
+
+fun validateProductionAdmobAppId(candidate: String): String {
+    val trimmed = candidate.trim()
+    if (trimmed.isEmpty() || trimmed == "YOUR_PRODUCTION_ADMOB_APP_ID") {
+        throw GradleException(
+            "Missing production AdMob App ID for release build. Pass " +
+                "-PADMOB_RELEASE_APP_ID=ca-app-pub-XXXXXXXXXXXXXXXX~YYYYYYYYYY " +
+                "(or set ADMOB_RELEASE_APP_ID in android/gradle.properties / environment)."
+        )
+    }
+    if (trimmed == testAdmobAppId || trimmed.contains("3940256099942544")) {
+        throw GradleException(
+            "Invalid AdMob App ID '$trimmed' for release build: official Google test App IDs " +
+                "cannot be packaged in release builds. Supply your production App ID via " +
+                "-PADMOB_RELEASE_APP_ID=ca-app-pub-XXXXXXXXXXXXXXXX~YYYYYYYYYY."
+        )
+    }
+    if (!admobAppIdPattern.matches(trimmed)) {
+        throw GradleException(
+            "Invalid ADMOB_RELEASE_APP_ID format ('$trimmed'). Expected format: " +
+                "ca-app-pub-XXXXXXXXXXXXXXXX~YYYYYYYYYY."
+        )
+    }
+    return trimmed
+}
+
 android {
     namespace = "com.spentee.spentee"
     compileSdk = flutter.compileSdkVersion
@@ -49,13 +83,18 @@ android {
     buildTypes {
         debug {
             // Official Google AdMob test App ID for debug/development builds
-            manifestPlaceholders["ADMOB_APP_ID"] = "ca-app-pub-3940256099942544~3347511713"
+            manifestPlaceholders["ADMOB_APP_ID"] = testAdmobAppId
         }
         release {
-            // Production AdMob App ID must be supplied via Gradle property ADMOB_RELEASE_APP_ID before Play release
+            // Never embed placeholder or test App IDs into merged release manifest;
+            // gradle.taskGraph.whenReady fails release builds early unless a valid production ID is set.
+            val candidateReleaseAppId = resolveReleaseAdmobAppId()
+            val hasValidReleaseAppId =
+                admobAppIdPattern.matches(candidateReleaseAppId) &&
+                !candidateReleaseAppId.contains("3940256099942544") &&
+                candidateReleaseAppId != "YOUR_PRODUCTION_ADMOB_APP_ID"
             manifestPlaceholders["ADMOB_APP_ID"] =
-                project.findProperty("ADMOB_RELEASE_APP_ID")?.toString()
-                    ?: "YOUR_PRODUCTION_ADMOB_APP_ID"
+                if (hasValidReleaseAppId) candidateReleaseAppId else ""
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = signingConfigs.getByName("release")
@@ -82,3 +121,12 @@ dependencies {
 }
 
 apply(plugin = "com.google.gms.google-services")
+
+gradle.taskGraph.whenReady {
+    val hasReleaseTask = allTasks.any { task ->
+        task.project == project && task.name.contains("Release")
+    }
+    if (hasReleaseTask) {
+        validateProductionAdmobAppId(resolveReleaseAdmobAppId())
+    }
+}

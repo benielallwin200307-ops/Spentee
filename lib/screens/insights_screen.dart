@@ -58,7 +58,9 @@ typedef _PeriodMode = PeriodMode;
 /// Screen 13 — Spentee Insights Screen
 /// Redesigned to closely match the reference fintech design.
 class InsightsScreen extends StatefulWidget {
-  const InsightsScreen({super.key});
+  final bool isAdActive;
+
+  const InsightsScreen({super.key, this.isAdActive = true});
 
   @override
   State<InsightsScreen> createState() => _InsightsScreenState();
@@ -496,7 +498,10 @@ class _InsightsScreenState extends State<InsightsScreen> {
                 const SizedBox(height: 14),
 
                 // Adaptive AdMob Banner
-                AdaptiveBannerAdWidget(adUnitId: getBannerAdUnitIdInsights()),
+                AdaptiveBannerAdWidget(
+                  adUnitId: getBannerAdUnitIdInsights(),
+                  isActive: widget.isAdActive,
+                ),
 
                 const SizedBox(height: 14),
 

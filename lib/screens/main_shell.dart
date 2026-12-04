@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/transaction.dart';
+import '../services/ad_consent_service.dart';
 import '../services/app_tour_strings.dart';
 import '../services/notification_service.dart';
 import '../state/app_state.dart';
@@ -58,6 +59,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   Rect? _activeTargetRect;
   bool _initialTourChecked = false;
   int _tourMeasureGeneration = 0;
+  bool _consentScheduled = false;
 
   @override
   void initState() {
@@ -95,8 +97,22 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
             _startTour(isReplay: false, startStep: resumeStep);
           }
         });
+      } else {
+        _scheduleConsentIfNeeded();
       }
     }
+  }
+
+  void _scheduleConsentIfNeeded() {
+    if (_consentScheduled || _isTourActive) return;
+    _consentScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _isTourActive) {
+        _consentScheduled = false;
+        return;
+      }
+      AdConsentService.instance.gatherConsentAndInitializeAdsIfPermitted();
+    });
   }
 
   @override
@@ -238,6 +254,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     if (markCompleted && _hasBoundAppState) {
       _appState.completeAppTour();
     }
+    _scheduleConsentIfNeeded();
   }
 
   void _onTabSelected(int index) {
@@ -262,13 +279,14 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     final screens = [
       HomeScreen(
         dashboardTourKey: _homeDashboardTourKey,
+        isAdActive: _currentIndex == 0 && !_isTourActive,
         onOpenInsights: () => setState(() => _currentIndex = 1),
         onOpenChallenges: () => setState(() => _currentIndex = 3),
         onOpenProfile: () => setState(() => _currentIndex = 4),
       ),
-      const InsightsScreen(),
+      InsightsScreen(isAdActive: _currentIndex == 1 && !_isTourActive),
       const SizedBox.shrink(), // Placeholder for center Add button
-      const ChatScreen(),
+      ChatScreen(isAdActive: _currentIndex == 3 && !_isTourActive),
       ProfileScreen(
         manageBudgetTourKey: _budgetsEntryTourKey,
         categoriesTourKey: _categoriesEntryTourKey,

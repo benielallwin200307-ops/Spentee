@@ -1,17 +1,24 @@
 // ignore_for_file: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
+import '../services/ad_consent_service.dart';
 import 'ad_ids.dart';
 
 /// Reusable anchored adaptive banner ad widget.
 ///
-/// Validates unit configuration before loading, computes width-matched
-/// adaptive dimensions, disposes ads cleanly on unmount/rotation, and
-/// collapses without layout shift if ad loading fails or unit IDs are unset.
+/// Enforces UMP consent & MobileAds SDK gating via [AdConsentService], validates
+/// ad unit configuration before loading, suppresses hidden tabs / active tours
+/// via [isActive], disposes ads cleanly on unmount/rotation/revocation, and
+/// collapses to [SizedBox.shrink] whenever ads are not permitted or fail.
 class AdaptiveBannerAdWidget extends StatefulWidget {
-  const AdaptiveBannerAdWidget({required this.adUnitId, super.key});
+  const AdaptiveBannerAdWidget({
+    required this.adUnitId,
+    this.isActive = true,
+    super.key,
+  });
 
   final String adUnitId;
+  final bool isActive;
 
   @override
   State<AdaptiveBannerAdWidget> createState() => _AdaptiveBannerAdWidgetState();
@@ -20,8 +27,16 @@ class AdaptiveBannerAdWidget extends StatefulWidget {
 class _AdaptiveBannerAdWidgetState extends State<AdaptiveBannerAdWidget> {
   BannerAd? _bannerAd;
   bool _isLoaded = false;
+  bool _isLoading = false;
   bool _hasFailed = false;
   double _lastWidth = 0;
+  int _loadGeneration = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    AdConsentService.instance.addListener(_onConsentChanged);
+  }
 
   @override
   void didChangeDependencies() {
@@ -30,38 +45,112 @@ class _AdaptiveBannerAdWidgetState extends State<AdaptiveBannerAdWidget> {
   }
 
   @override
+  void didUpdateWidget(covariant AdaptiveBannerAdWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.adUnitId != widget.adUnitId ||
+        oldWidget.isActive != widget.isActive) {
+      if (!widget.isActive && _isLoading && _bannerAd == null) {
+        _loadGeneration++;
+        _isLoading = false;
+      }
+      if (oldWidget.adUnitId != widget.adUnitId) {
+        _disposeCurrentAd();
+      }
+      _maybeLoadAd();
+    }
+  }
+
+  @override
   void dispose() {
+    AdConsentService.instance.removeListener(_onConsentChanged);
+    _loadGeneration++;
     _bannerAd?.dispose();
+    _bannerAd = null;
     super.dispose();
   }
 
+  void _onConsentChanged() {
+    if (!mounted) return;
+    if (!AdConsentService.instance.canLoadAds) {
+      if (_bannerAd != null || _isLoading || _isLoaded || _hasFailed) {
+        setState(() {
+          _disposeCurrentAd();
+        });
+      }
+      return;
+    }
+    _maybeLoadAd();
+  }
+
+  void _disposeCurrentAd() {
+    _loadGeneration++;
+    _bannerAd?.dispose();
+    _bannerAd = null;
+    _isLoaded = false;
+    _isLoading = false;
+    _hasFailed = false;
+    _lastWidth = 0;
+  }
+
+  bool get _canAttemptAdLoad =>
+      widget.isActive &&
+      AdConsentService.instance.canLoadAds &&
+      AdIds.isValidAdUnitForLoad(widget.adUnitId);
+
   Future<void> _maybeLoadAd() async {
     if (!mounted) return;
-    if (!AdIds.isValidAdUnitForLoad(widget.adUnitId)) {
-      if (mounted && !_hasFailed) {
-        setState(() => _hasFailed = true);
+
+    if (!AdConsentService.instance.canLoadAds ||
+        !AdIds.isValidAdUnitForLoad(widget.adUnitId)) {
+      if (_bannerAd != null || _isLoading || _isLoaded) {
+        setState(() {
+          _disposeCurrentAd();
+        });
       }
+      return;
+    }
+
+    if (!widget.isActive) {
       return;
     }
 
     final double width = MediaQuery.of(context).size.width;
     if (width <= 0) return;
-    if (_bannerAd != null && (width - _lastWidth).abs() < 1) {
+    if ((_bannerAd != null || _isLoading) && (width - _lastWidth).abs() < 1) {
       return;
     }
 
-    _bannerAd?.dispose();
-    _bannerAd = null;
-    _isLoaded = false;
-    _hasFailed = false;
+    _disposeCurrentAd();
     _lastWidth = width;
+    _isLoading = true;
+    final int gen = _loadGeneration;
 
     try {
+      final testCallback = AdConsentService.instance.testAdLoadCallback;
+      if (testCallback != null) {
+        await testCallback(widget.adUnitId);
+        if (!mounted || gen != _loadGeneration || !_canAttemptAdLoad) {
+          return;
+        }
+        setState(() {
+          _isLoading = false;
+          _isLoaded = true;
+          _hasFailed = false;
+        });
+        return;
+      }
+
       final AnchoredAdaptiveBannerAdSize? adaptiveSize =
           await AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(
         width.truncate(),
       );
-      if (!mounted || adaptiveSize == null) {
+      if (!mounted ||
+          gen != _loadGeneration ||
+          adaptiveSize == null ||
+          !_canAttemptAdLoad) {
+        if (mounted && gen == _loadGeneration) {
+          setState(() => _isLoading = false);
+        }
         return;
       }
 
@@ -70,21 +159,26 @@ class _AdaptiveBannerAdWidgetState extends State<AdaptiveBannerAdWidget> {
         size: adaptiveSize,
         request: const AdRequest(),
         listener: BannerAdListener(
-          onAdLoaded: (_) {
-            if (mounted) {
-              setState(() {
-                _isLoaded = true;
-                _hasFailed = false;
-              });
+          onAdLoaded: (loadedAd) {
+            debugPrint('AdaptiveBannerAdWidget(${widget.adUnitId}): banner loaded');
+            if (!mounted || gen != _loadGeneration || !_canAttemptAdLoad) {
+              loadedAd.dispose();
+              return;
             }
+            setState(() {
+              _isLoaded = true;
+              _isLoading = false;
+              _hasFailed = false;
+            });
           },
           onAdFailedToLoad: (failedAd, err) {
             debugPrint('Adaptive banner failed to load: $err');
             failedAd.dispose();
-            if (mounted) {
+            if (mounted && gen == _loadGeneration) {
               setState(() {
                 _bannerAd = null;
                 _isLoaded = false;
+                _isLoading = false;
                 _hasFailed = true;
               });
             }
@@ -92,13 +186,15 @@ class _AdaptiveBannerAdWidgetState extends State<AdaptiveBannerAdWidget> {
         ),
       );
       _bannerAd = ad;
+      debugPrint('AdaptiveBannerAdWidget(${widget.adUnitId}): requesting BannerAd.load (isActive=${widget.isActive})');
       await ad.load();
     } catch (e) {
       debugPrint('Adaptive banner initialization skipped: $e');
-      if (mounted) {
+      if (mounted && gen == _loadGeneration) {
         setState(() {
           _bannerAd = null;
           _isLoaded = false;
+          _isLoading = false;
           _hasFailed = true;
         });
       }
@@ -107,12 +203,14 @@ class _AdaptiveBannerAdWidgetState extends State<AdaptiveBannerAdWidget> {
 
   @override
   Widget build(BuildContext context) {
-    if (_hasFailed || !AdIds.isValidAdUnitForLoad(widget.adUnitId)) {
+    if (!_canAttemptAdLoad || _hasFailed) {
       return const SizedBox.shrink();
     }
     if (!_isLoaded || _bannerAd == null) {
-      // Reserve fixed banner space briefly while initial load completes
-      return const SizedBox(height: 50);
+      if (_isLoading && _canAttemptAdLoad) {
+        return const SizedBox(height: 50);
+      }
+      return const SizedBox.shrink();
     }
     return Center(
       child: SizedBox(

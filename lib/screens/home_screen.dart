@@ -24,6 +24,7 @@ class HomeScreen extends StatefulWidget {
   final VoidCallback? onOpenChallenges;
   final VoidCallback? onOpenProfile;
   final GlobalKey? dashboardTourKey;
+  final bool isAdActive;
 
   const HomeScreen({
     super.key,
@@ -31,6 +32,7 @@ class HomeScreen extends StatefulWidget {
     this.onOpenChallenges,
     this.onOpenProfile,
     this.dashboardTourKey,
+    this.isAdActive = true,
   });
 
   @override
@@ -694,7 +696,10 @@ class _HomeScreenState extends State<HomeScreen> {
                     },
                   ),
 
-                AdaptiveBannerAdWidget(adUnitId: getBannerAdUnitIdHome()),
+                AdaptiveBannerAdWidget(
+                  adUnitId: getBannerAdUnitIdHome(),
+                  isActive: widget.isAdActive,
+                ),
                 const SizedBox(height: 30),
               ],
             ),

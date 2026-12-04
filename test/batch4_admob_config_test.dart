@@ -35,6 +35,17 @@ void main() {
 
       // Default release builds without --dart-define keep explicit non-loadable placeholders
       expect(AdIds.isPlaceholderAdId(releaseAppId), isTrue);
+      expect(AdIds.isValidAppIdForLoad(releaseAppId, isRelease: true), isFalse);
+      expect(AdIds.isValidAppIdForLoad(AdIds.testAppId, isRelease: true), isFalse);
+      expect(AdIds.isValidAppIdForLoad(AdIds.testAppId, isRelease: false), isTrue);
+      expect(
+        AdIds.isValidAppIdForLoad('ca-app-pub-1234567890123456~1234567890', isRelease: true),
+        isTrue,
+      );
+      expect(
+        AdIds.isValidAppIdForLoad('ca-app-pub-1234567890123456/1234567890', isRelease: true),
+        isFalse,
+      );
       expect(AdIds.isValidAdUnitForLoad(releaseHome, isRelease: true), isFalse);
       expect(
         AdIds.isValidAdUnitForLoad(AdIds.testBannerUnitId, isRelease: true),
@@ -46,11 +57,13 @@ void main() {
       );
     });
 
-    test('Android Gradle & Manifest separate debug and release ADMOB_APP_ID cleanly', () {
+    test('Android Gradle & Manifest separate debug and release ADMOB_APP_ID cleanly and fail fast on missing/invalid release ID', () {
       final gradle = File('android/app/build.gradle.kts').readAsStringSync();
       expect(gradle, contains('manifestPlaceholders["ADMOB_APP_ID"]'));
       expect(gradle, contains('ADMOB_RELEASE_APP_ID'));
-      expect(gradle, contains('YOUR_PRODUCTION_ADMOB_APP_ID'));
+      expect(gradle, contains('validateProductionAdmobAppId'));
+      expect(gradle, contains('gradle.taskGraph.whenReady'));
+      expect(gradle, isNot(contains('?: "YOUR_PRODUCTION_ADMOB_APP_ID"')));
 
       final manifest = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
       expect(manifest, contains(r'${ADMOB_APP_ID}'));

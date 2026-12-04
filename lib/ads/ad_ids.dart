@@ -47,6 +47,17 @@ class AdIds {
   static bool isPlaceholderAdId(String id) =>
       id.trim().isEmpty || id.startsWith('YOUR_PRODUCTION_');
 
+  /// Validates whether an AdMob App ID is safe for the target build mode.
+  static bool isValidAppIdForLoad(
+    String appId, {
+    bool isRelease = kReleaseMode,
+  }) {
+    final trimmed = appId.trim();
+    if (isPlaceholderAdId(trimmed)) return false;
+    if (isRelease && isTestAdId(trimmed)) return false;
+    return RegExp(r'^ca-app-pub-\d+~\d+$').hasMatch(trimmed);
+  }
+
   /// Validates whether an ad unit ID should be passed to the MobileAds SDK.
   static bool isValidAdUnitForLoad(
     String adUnitId, {
