@@ -197,10 +197,10 @@ void main() {
       expect(roast.text, isNot(contains('Budget')));
     });
 
-    test('5. Unavailable / insufficient transaction history skips spending notification scheduling', () async {
+    test('5. Unavailable / insufficient transaction history skips spending roast scheduling & uses general motivation only', () async {
       final refDate = DateTime(2026, 11, 20, 10, 0);
 
-      // Case A: Empty history -> notification roast returns null & nothing is scheduled
+      // Case A: Empty history -> notification roast returns null & 0 roast notifications scheduled
       expect(DynamicRoastEngine.generateNotificationRoast(transactions: [], referenceDate: refDate), isNull);
       await NotificationService.instance.scheduleRoastReminders(
         transactions: const [],
@@ -210,9 +210,16 @@ void main() {
         accountUid: 'uid_empty',
         nowOverride: refDate,
       );
-      expect(NotificationService.instance.scheduledNotificationsForTesting, isEmpty);
+      final scheduledEmpty = NotificationService.instance.scheduledNotificationsForTesting;
+      expect(scheduledEmpty.where((n) => n.kind == 'roast'), isEmpty);
+      final emptyMotivations = scheduledEmpty.where((n) => n.kind == 'motivation').toList();
+      expect(emptyMotivations.length, equals(3));
+      for (final m in emptyMotivations) {
+        expect(m.body, isNot(contains('₹')));
+        expect(m.body.toLowerCase(), isNot(contains('last week')));
+      }
 
-      // Case B: Fewer than 3 active txs (ignoring deleted) -> skips notification scheduling
+      // Case B: Fewer than 3 active txs (ignoring deleted) -> skips roast scheduling
       final insufficient = [
         _tx(id: 'a1', title: 'Coffee', amount: 150, category: 'Food & Dining', date: refDate),
         _tx(id: 'a2', title: 'Bus', amount: 60, category: 'Transport', date: refDate),
@@ -227,7 +234,11 @@ void main() {
         accountUid: 'uid_insufficient',
         nowOverride: refDate,
       );
-      expect(NotificationService.instance.scheduledNotificationsForTesting, isEmpty);
+      expect(
+        NotificationService.instance.scheduledNotificationsForTesting
+            .where((n) => n.kind == 'roast'),
+        isEmpty,
+      );
     });
 
     test('6. Friendly / Savage / Brutal modes and all 6 languages work accurately for zero-today and zero-month states', () {
@@ -249,47 +260,73 @@ void main() {
   });
 
   group('Intelligent Scheduling & Anti-Burst / Timezone Guarantees', () {
-    test('7. Single non-repeating one-shot roast scheduled per cycle with accurate future-date context & zero duplicates', () async {
+    test('7. One-shot alternating Mon/Wed/Fri Roasts & Tue/Thu/Sat Motivations at 11 AM with accurate future-date context & zero duplicates', () async {
       final svc = NotificationService.instance;
-      // 11:00 AM -> schedules at 18:00 SAME DAY (today)
-      final morningNow = DateTime(2026, 11, 20, 11, 0);
+      // Friday 2026-11-20 10:00 AM -> Today 11 AM is Friday (Roast), Sat (Motivation), Sun (Weekly), Mon/Wed (Roast), Tue/Thu (Motivation)
+      final fridayMorning = DateTime(2026, 11, 20, 10, 0);
       final txsToday = [
-        _tx(id: 't1', title: 'Sushi', amount: 1600, category: 'Food & Dining', date: morningNow),
-        _tx(id: 't2', title: 'Boba', amount: 400, category: 'Food & Dining', date: morningNow),
-        _tx(id: 't3', title: 'Uber', amount: 300, category: 'Transport', date: morningNow),
+        _tx(id: 't1', title: 'Sushi', amount: 1600, category: 'Food & Dining', date: fridayMorning),
+        _tx(id: 't2', title: 'Boba', amount: 400, category: 'Food & Dining', date: fridayMorning),
+        _tx(id: 't3', title: 'Uber', amount: 300, category: 'Transport', date: fridayMorning),
       ];
 
-      // Rapid/duplicate calls (including concurrent) must NOT create duplicates or morning+evening bursts
+      // Rapid/duplicate calls (including concurrent) must NOT create duplicate weekday slots or legacy IDs
       await Future.wait([
         svc.rescheduleAll(
-          notifications: {'daily': true, 'weekly': false, 'roasts': true, 'budget': true},
+          notifications: {'daily': true, 'weekly': true, 'roasts': true, 'budget': true},
           notificationTime: '22:00',
           transactions: txsToday,
           accountUid: 'user_1',
-          nowOverride: morningNow,
+          nowOverride: fridayMorning,
         ),
         svc.rescheduleAll(
-          notifications: {'daily': true, 'weekly': false, 'roasts': true, 'budget': true},
+          notifications: {'daily': true, 'weekly': true, 'roasts': true, 'budget': true},
           notificationTime: '22:00',
           transactions: txsToday,
           accountUid: 'user_1',
-          nowOverride: morningNow,
+          nowOverride: fridayMorning,
         ),
       ]);
 
-      final roastSchedules = svc.scheduledNotificationsForTesting
-          .where((n) => n.kind == 'roast')
-          .toList();
-      expect(roastSchedules.length, equals(1),
-          reason: 'Must schedule at most one non-duplicate roast notification');
-      expect(roastSchedules.first.id, equals(NotifId.roasts));
-      expect(roastSchedules.first.repeating, isFalse,
-          reason: 'Roast notifications must be one-shot so stale spending never repeats daily forever');
-      expect(roastSchedules.first.scheduledAt.day, equals(20));
-      expect(roastSchedules.first.scheduledAt.hour, equals(18));
-      expect(roastSchedules.first.body.toLowerCase(), contains('today'));
+      final allScheduled = svc.scheduledNotificationsForTesting;
+      final roastSchedules = allScheduled.where((n) => n.kind == 'roast').toList();
+      final motSchedules = allScheduled.where((n) => n.kind == 'motivation').toList();
+      final weeklySchedules = allScheduled.where((n) => n.kind == 'weekly').toList();
 
-      // 20:00 (8 PM) -> next roast fires TOMORROW (Nov 21 at 18:00), so it must NOT claim "today" spend!
+      expect(roastSchedules.length, equals(3),
+          reason: 'Must schedule Mon, Wed, Fri one-shot AI Roasts');
+      expect(motSchedules.length, equals(3),
+          reason: 'Must schedule Tue, Thu, Sat one-shot Motivations');
+      expect(weeklySchedules.length, equals(1),
+          reason: 'Sunday is reserved exclusively for Weekly Spending Summary');
+      expect(
+        roastSchedules.map((n) => n.id).toSet(),
+        equals({NotifId.roastMonday, NotifId.roastWednesday, NotifId.roastFriday}),
+      );
+      expect(
+        allScheduled.any((n) => NotifId.legacyRoastIds.contains(n.id)),
+        isFalse,
+        reason: 'Legacy roast IDs (3, 4, 14, 21) must be cleaned up',
+      );
+      for (final r in roastSchedules) {
+        expect(r.repeating, isFalse,
+            reason: 'Roast notifications must be one-shot so stale spending never repeats forever');
+        expect(r.scheduledAt.hour, equals(11));
+        expect(r.scheduledAt.minute, equals(0));
+      }
+
+      // Friday's 11 AM roast can reference today; future Mon/Wed roasts must NOT falsely claim "today" spend!
+      final fridayRoast = roastSchedules.firstWhere((n) => n.id == NotifId.roastFriday);
+      expect(fridayRoast.scheduledAt.day, equals(20));
+      expect(fridayRoast.body.toLowerCase(), contains('today'));
+
+      final mondayRoast = roastSchedules.firstWhere((n) => n.id == NotifId.roastMonday);
+      expect(mondayRoast.scheduledAt.weekday, equals(DateTime.monday));
+      if (mondayRoast.body.toLowerCase().contains('today')) {
+        expect(mondayRoast.situation, equals(RoastCategory.disciplinedFrugal));
+      }
+
+      // 20:00 (8 PM) Friday -> next Friday roast is Nov 27 (future), so it must NOT claim "today" spend!
       final lateEveningNow = DateTime(2026, 11, 20, 20, 0);
       await svc.rescheduleAll(
         notifications: {'daily': true, 'weekly': false, 'roasts': true, 'budget': true},
@@ -299,18 +336,16 @@ void main() {
         nowOverride: lateEveningNow,
       );
 
-      final tomorrowRoasts = svc.scheduledNotificationsForTesting
-          .where((n) => n.kind == 'roast')
-          .toList();
-      expect(tomorrowRoasts.length, equals(1));
-      expect(tomorrowRoasts.first.scheduledAt.day, equals(21));
-      expect(tomorrowRoasts.first.scheduledAt.hour, equals(18));
-      if (tomorrowRoasts.first.body.toLowerCase().contains('today')) {
-        expect(tomorrowRoasts.first.situation, equals(RoastCategory.disciplinedFrugal));
+      final nextFriRoast = svc.scheduledNotificationsForTesting
+          .firstWhere((n) => n.id == NotifId.roastFriday);
+      expect(nextFriRoast.scheduledAt.day, equals(27));
+      expect(nextFriRoast.scheduledAt.hour, equals(11));
+      if (nextFriRoast.body.toLowerCase().contains('today')) {
+        expect(nextFriRoast.situation, equals(RoastCategory.disciplinedFrugal));
       }
     });
 
-    test('8. Respects user schedule preferences, disabled state, anti-burst spacing, and local timezone', () async {
+    test('8. Respects user schedule preferences, disabled state, fixed 11 AM weekday slot, and local timezone', () async {
       final svc = NotificationService.instance;
       tz.setLocalLocation(tz.getLocation('America/New_York'));
       final now = DateTime(2026, 11, 20, 10, 0);
@@ -320,10 +355,9 @@ void main() {
         _tx(id: 'n3', title: 'Cab', amount: 300, category: 'Transport', date: now),
       ];
 
-      // When daily reminder is 18:00 (default roast time collision), roast shifts >= 90 min away to avoid burst
       await svc.rescheduleAll(
         notifications: {'daily': true, 'weekly': true, 'roasts': true, 'budget': true},
-        notificationTime: '18:00',
+        notificationTime: '22:00',
         transactions: txs,
         accountUid: 'user_tz',
         nowOverride: now,
@@ -331,24 +365,26 @@ void main() {
 
       final scheduled = svc.scheduledNotificationsForTesting;
       final dailyEntry = scheduled.firstWhere((n) => n.kind == 'daily');
-      final roastEntry = scheduled.firstWhere((n) => n.kind == 'roast');
+      final roastEntries = scheduled.where((n) => n.kind == 'roast').toList();
+      final motEntries = scheduled.where((n) => n.kind == 'motivation').toList();
       expect(dailyEntry.scheduledAt.location.name, equals('America/New_York'));
-      expect(roastEntry.scheduledAt.location.name, equals('America/New_York'));
-      expect(
-        roastEntry.scheduledAt.difference(dailyEntry.scheduledAt).inMinutes.abs(),
-        greaterThanOrEqualTo(90),
-        reason: 'Daily log and AI Roast must not burst close together',
-      );
+      expect(dailyEntry.scheduledAt.hour, equals(22));
+      for (final entry in [...roastEntries, ...motEntries]) {
+        expect(entry.scheduledAt.location.name, equals('America/New_York'));
+        expect(entry.scheduledAt.hour, equals(11));
+        expect(entry.scheduledAt.minute, equals(0));
+      }
 
-      // Disabling roasts cancels roast schedule while leaving daily active
+      // Disabling roasts cancels all roast and motivation schedules while leaving daily active
       await svc.rescheduleAll(
         notifications: {'daily': true, 'weekly': false, 'roasts': false, 'budget': true},
-        notificationTime: '18:00',
+        notificationTime: '22:00',
         transactions: txs,
         accountUid: 'user_tz',
         nowOverride: now,
       );
       expect(svc.scheduledNotificationsForTesting.any((n) => n.kind == 'roast'), isFalse);
+      expect(svc.scheduledNotificationsForTesting.any((n) => n.kind == 'motivation'), isFalse);
       expect(svc.scheduledNotificationsForTesting.any((n) => n.kind == 'daily'), isTrue);
     });
   });

@@ -3,9 +3,58 @@ import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../services/notification_service.dart';
 
-/// Screen for managing notifications, spending reminders, budget alerts, and AI roasts.
-class RemindersScreen extends StatelessWidget {
-  const RemindersScreen({super.key});
+/// Screen for managing notifications, daily spending reminders, weekly summaries,
+/// budget alerts, and alternating AI Roasts & Spending Motivation.
+class RemindersScreen extends StatefulWidget {
+  final Future<bool> Function()? checkNotificationsEnabledOverride;
+  final Future<bool> Function()? checkExactAlarmsOverride;
+
+  const RemindersScreen({
+    super.key,
+    this.checkNotificationsEnabledOverride,
+    this.checkExactAlarmsOverride,
+  });
+
+  @override
+  State<RemindersScreen> createState() => _RemindersScreenState();
+}
+
+class _RemindersScreenState extends State<RemindersScreen>
+    with WidgetsBindingObserver {
+  bool _osNotificationsEnabled = true;
+  bool _canExactAlarms = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refreshPermissionStatus();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshPermissionStatus();
+    }
+  }
+
+  Future<void> _refreshPermissionStatus() async {
+    final notifsEnabled = await (widget.checkNotificationsEnabledOverride?.call() ??
+        NotificationService.instance.areNotificationsEnabled());
+    final canExact = await (widget.checkExactAlarmsOverride?.call() ??
+        NotificationService.instance.canScheduleExactAlarms());
+    if (!mounted) return;
+    setState(() {
+      _osNotificationsEnabled = notifsEnabled;
+      _canExactAlarms = canExact;
+    });
+  }
 
   String _formatTime(String timeStr) {
     try {
@@ -22,16 +71,23 @@ class RemindersScreen extends StatelessWidget {
   }
 
   Future<void> _checkAndPromptPermissions(BuildContext context) async {
-    final notifsEnabled =
-        await NotificationService.instance.areNotificationsEnabled();
+    final notifsEnabled = await (widget.checkNotificationsEnabledOverride?.call() ??
+        NotificationService.instance.areNotificationsEnabled());
     if (!notifsEnabled) {
       await NotificationService.instance.requestPermission();
     }
 
-    final canExact =
-        await NotificationService.instance.canScheduleExactAlarms();
-    final stillNotifs =
-        await NotificationService.instance.areNotificationsEnabled();
+    final stillNotifs = await (widget.checkNotificationsEnabledOverride?.call() ??
+        NotificationService.instance.areNotificationsEnabled());
+    final canExact = await (widget.checkExactAlarmsOverride?.call() ??
+        NotificationService.instance.canScheduleExactAlarms());
+
+    if (mounted) {
+      setState(() {
+        _osNotificationsEnabled = stillNotifs;
+        _canExactAlarms = canExact;
+      });
+    }
 
     if (!stillNotifs || !canExact) {
       if (context.mounted) {
@@ -81,7 +137,7 @@ class RemindersScreen extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'To deliver your daily spending log reminder reliably at your selected time, please enable permissions in your device settings:',
+                'To deliver Spentee reminders reliably, please check these device permissions:',
                 style: TextStyle(
                   color: Color(0xFF88A8B4),
                   fontSize: 13,
@@ -101,7 +157,7 @@ class RemindersScreen extends StatelessWidget {
                 _buildStepRow(
                   notificationsDenied ? '2' : '1',
                   'Alarms & Reminders',
-                  'Tap "Alarms & reminders" and switch "Allow setting alarms" ON.',
+                  'Tap "Alarms & reminders" and switch "Allow setting alarms" ON for closer timing.',
                 ),
                 const SizedBox(height: 12),
               ],
@@ -118,7 +174,7 @@ class RemindersScreen extends StatelessWidget {
                     SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'If exact alarms remain disabled, Spentee will still deliver reminders using standard inexact scheduling.',
+                        'If exact alarms or battery optimization remain restricted, Android may deliver scheduled reminders slightly later than the exact minute.',
                         style: TextStyle(
                           color: Color(0xFF6C8C96),
                           fontSize: 11,
@@ -144,7 +200,9 @@ class RemindersScreen extends StatelessWidget {
               ),
               onPressed: () {
                 Navigator.pop(ctx);
-                if (alarmsDenied) {
+                if (notificationsDenied) {
+                  NotificationService.instance.openDeviceAppSettings();
+                } else if (alarmsDenied) {
                   NotificationService.instance.openAlarmSettings();
                 } else {
                   NotificationService.instance.openDeviceAppSettings();
@@ -264,15 +322,44 @@ class RemindersScreen extends StatelessWidget {
     }
   }
 
+  Future<void> _onToggleNotification(
+    BuildContext context,
+    AppState appState,
+    String key,
+    bool nextValue,
+  ) async {
+    if (!_osNotificationsEnabled) {
+      // Preserve saved ON preference if user wants delivery, and guide them to OS permission.
+      if (!nextValue && (appState.notifications[key] ?? true)) {
+        appState.setNotification(key, false);
+        return;
+      }
+      appState.setNotification(key, true);
+      await _checkAndPromptPermissions(context);
+      return;
+    }
+
+    appState.setNotification(key, nextValue);
+    if (nextValue && context.mounted) {
+      await _checkAndPromptPermissions(context);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
     final notifs = appState.notifications;
 
-    final isDaily = notifs['daily'] ?? true;
-    final isWeekly = notifs['weekly'] ?? true;
-    final isBudget = notifs['budget'] ?? true;
-    final isRoasts = notifs['roasts'] ?? true;
+    final savedDaily = notifs['daily'] ?? true;
+    final savedWeekly = notifs['weekly'] ?? true;
+    final savedBudget = notifs['budget'] ?? true;
+    final savedRoasts = notifs['roasts'] ?? true;
+
+    // Never display a misleading ON switch when OS permission blocks delivery.
+    final isDailyEffective = _osNotificationsEnabled && savedDaily;
+    final isWeeklyEffective = _osNotificationsEnabled && savedWeekly;
+    final isBudgetEffective = _osNotificationsEnabled && savedBudget;
+    final isRoastsEffective = _osNotificationsEnabled && savedRoasts;
 
     return Scaffold(
       backgroundColor: const Color(0xFF030D11),
@@ -328,7 +415,121 @@ class RemindersScreen extends StatelessWidget {
                   height: 1.4,
                 ),
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 16),
+
+              if (!_osNotificationsEnabled) ...[
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF2C1418),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFFFF5252).withValues(alpha: 0.45)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(
+                            Icons.notifications_off_rounded,
+                            color: Color(0xFFFF6B6B),
+                            size: 20,
+                          ),
+                          SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Notifications Disabled in Device Settings',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Android notification permission is currently off, so no reminders or alerts can be delivered. Switches are paused until permission is enabled.',
+                        style: TextStyle(
+                          color: Color(0xFFD6B4B8),
+                          fontSize: 12,
+                          height: 1.35,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: () => _checkAndPromptPermissions(context),
+                          icon: const Icon(Icons.settings_rounded, size: 16, color: AppTheme.primaryMint),
+                          label: const Text(
+                            'Enable Notifications',
+                            style: TextStyle(
+                              color: AppTheme.primaryMint,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ] else if (!_canExactAlarms) ...[
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1A2210),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFFFFB300).withValues(alpha: 0.4)),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(Icons.schedule_rounded, size: 18, color: Color(0xFFFFB300)),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Battery / exact alarm limits active',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            const Text(
+                              'Scheduled reminders (such as 11:00 AM or your daily time) still deliver via Android inexact alarms, though timing may vary slightly.',
+                              style: TextStyle(
+                                color: Color(0xFFB5C39E),
+                                fontSize: 11.5,
+                                height: 1.35,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            GestureDetector(
+                              onTap: () => NotificationService.instance.openAlarmSettings(),
+                              child: const Text(
+                                'Allow exact alarms →',
+                                style: TextStyle(
+                                  color: AppTheme.primaryMint,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
 
               // Section 1: Daily Reminder Card
               _ReminderCard(
@@ -336,15 +537,13 @@ class RemindersScreen extends StatelessWidget {
                 iconColor: const Color(0xFFFFB300),
                 iconBg: const Color(0xFF2C220E),
                 title: 'Daily Spending Log',
-                subtitle: 'A gentle evening nudge to record today\'s expenses.',
-                value: isDaily,
-                onChanged: (val) async {
-                  appState.setNotification('daily', val);
-                  if (val && context.mounted) {
-                    await _checkAndPromptPermissions(context);
-                  }
-                },
-                child: isDaily
+                subtitle: !_osNotificationsEnabled && savedDaily
+                    ? 'Paused — enable device notifications to deliver at ${_formatTime(appState.notificationTime)}.'
+                    : 'Every day at your chosen time (default 10:00 PM) to log today\'s expenses.',
+                value: isDailyEffective,
+                onChanged: (val) =>
+                    _onToggleNotification(context, appState, 'daily', val),
+                child: savedDaily
                     ? Padding(
                         padding: const EdgeInsets.only(top: 14),
                         child: InkWell(
@@ -417,15 +616,12 @@ class RemindersScreen extends StatelessWidget {
                 iconColor: const Color(0xFF00E5FF),
                 iconBg: const Color(0xFF082C38),
                 title: 'Weekly Spending Summary',
-                subtitle:
-                    'Receive an AI breakdown of your weekly cash flow every Sunday.',
-                value: isWeekly,
-                onChanged: (val) async {
-                  if (val) {
-                    await NotificationService.instance.requestPermission();
-                  }
-                  appState.setNotification('weekly', val);
-                },
+                subtitle: !_osNotificationsEnabled && savedWeekly
+                    ? 'Paused — enable device notifications for your Sunday 11:00 AM summary.'
+                    : 'Every Sunday at 11:00 AM with your Mon–Sun spending total and top categories.',
+                value: isWeeklyEffective,
+                onChanged: (val) =>
+                    _onToggleNotification(context, appState, 'weekly', val),
               ),
 
               const SizedBox(height: 16),
@@ -436,34 +632,28 @@ class RemindersScreen extends StatelessWidget {
                 iconColor: const Color(0xFFFF5252),
                 iconBg: const Color(0xFF331418),
                 title: 'Budget Threshold Warnings',
-                subtitle:
-                    'Instant alert when any category exceeds 80% or 100% of its budget limit.',
-                value: isBudget,
-                onChanged: (val) async {
-                  if (val) {
-                    await NotificationService.instance.requestPermission();
-                  }
-                  appState.setNotification('budget', val);
-                },
+                subtitle: !_osNotificationsEnabled && savedBudget
+                    ? 'Paused — enable device notifications for instant 80% & 100% budget alerts.'
+                    : 'Instant alert when any category reaches 80% or 100% of its budget limit.',
+                value: isBudgetEffective,
+                onChanged: (val) =>
+                    _onToggleNotification(context, appState, 'budget', val),
               ),
 
               const SizedBox(height: 16),
 
-              // Section 4: Daily AI Roast & Motivation
+              // Section 4: Alternating AI Roast & Spending Motivation
               _ReminderCard(
                 icon: Icons.auto_awesome_rounded,
                 iconColor: AppTheme.primaryMint,
                 iconBg: const Color(0xFF0B2E28),
-                title: 'AI Roast & Daily Motivation',
-                subtitle:
-                    'Witty remarks and savings encouragement from your companion mascot.',
-                value: isRoasts,
-                onChanged: (val) async {
-                  if (val) {
-                    await NotificationService.instance.requestPermission();
-                  }
-                  appState.setNotification('roasts', val);
-                },
+                title: 'AI Roast & Spending Motivation',
+                subtitle: !_osNotificationsEnabled && savedRoasts
+                    ? 'Paused — enable device notifications for Mon–Sat 11:00 AM roasts & motivation.'
+                    : '11:00 AM alternating: AI Roasts (Mon/Wed/Fri) & Spending Motivation (Tue/Thu/Sat). Pauses Sunday.',
+                value: isRoastsEffective,
+                onChanged: (val) =>
+                    _onToggleNotification(context, appState, 'roasts', val),
               ),
 
               const SizedBox(height: 28),
@@ -487,7 +677,7 @@ class RemindersScreen extends StatelessWidget {
                     SizedBox(width: 12),
                     Expanded(
                       child: Text(
-                        'Your notification preferences are securely saved on your device and respect Android system Do Not Disturb settings.',
+                        'Your notification preferences and history are securely saved per account on your device and respect Android system Do Not Disturb settings.',
                         style: TextStyle(
                           color: Color(0xFF88A8B4),
                           fontSize: 12,

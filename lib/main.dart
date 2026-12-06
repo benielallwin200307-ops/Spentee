@@ -37,6 +37,7 @@ Future<void> main() async {
     if (appState.isAuthenticated &&
         appState.userUid.isNotEmpty &&
         !appState.requiresEmailVerification) {
+      final scheduledUid = appState.userUid;
       NotificationService.instance.rescheduleAll(
         notifications: appState.notifications,
         notificationTime: appState.notificationTime,
@@ -46,8 +47,11 @@ Future<void> main() async {
         language: appState.selectedLanguage,
         intensity: appState.roastIntensity,
         recentRoastIds: appState.recentRoastIds,
+        notificationHistory: appState.notificationHistory,
+        onHistoryUpdated: (updated) =>
+            appState.updateNotificationHistoryFromScheduler(scheduledUid, updated),
         isAuthenticated: true,
-        accountUid: appState.userUid,
+        accountUid: scheduledUid,
         nowOverride: appState.currentDateTime,
       );
     } else {

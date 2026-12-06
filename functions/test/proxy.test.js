@@ -191,3 +191,74 @@ test('proxy handler rejects oversized payloads (>16KB) with 413', async () => {
   );
   assert.equal(res.statusCode, 413);
 });
+
+test('proxy handler handles expired token 401 and safely joins/falls back on multi-part or blank Gemini replies', async () => {
+  const expiredHandler = createChatHandler({
+    verifyIdToken: async () => {
+      throw new Error('auth/id-token-expired');
+    },
+    getApiKey: () => 'AIza_mock_test_secret_key_not_real_12345',
+  });
+  const unauthRes = createMockRes();
+  await expiredHandler(
+    {
+      method: 'POST',
+      path: '/api/chat',
+      headers: { authorization: 'Bearer expired_token_long_enough_12345' },
+      body: { message: 'What is inflation?' },
+    },
+    unauthRes
+  );
+  assert.equal(unauthRes.statusCode, 401);
+
+  let mode = 'multipart';
+  const replyHandler = createChatHandler({
+    verifyIdToken: async () => ({ uid: 'user_multi' }),
+    getApiKey: () => 'AIza_mock_test_secret_key_not_real_12345',
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        candidates: [
+          {
+            content: {
+              parts:
+                mode === 'multipart'
+                  ? [{ text: 'First part. ' }, { text: 'Second part.' }]
+                  : [{ text: '   \n  ' }],
+            },
+          },
+        ],
+      }),
+    }),
+  });
+
+  const multiRes = createMockRes();
+  await replyHandler(
+    {
+      method: 'POST',
+      path: '/api/chat',
+      headers: { authorization: 'Bearer valid_token_long_enough_for_check_12345' },
+      body: { message: 'Explain diversification' },
+    },
+    multiRes
+  );
+  assert.equal(multiRes.statusCode, 200);
+  assert.equal(multiRes.body.reply, 'First part. Second part.');
+
+  mode = 'blank';
+  const blankRes = createMockRes();
+  await replyHandler(
+    {
+      method: 'POST',
+      path: '/api/chat',
+      headers: { authorization: 'Bearer valid_token_long_enough_for_check_12345' },
+      body: { message: 'Explain index funds' },
+    },
+    blankRes
+  );
+  assert.equal(blankRes.statusCode, 200);
+  assert.equal(
+    blankRes.body.reply,
+    'I processed your query, but could not produce a response at this time.'
+  );
+});

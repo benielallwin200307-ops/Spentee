@@ -13,6 +13,7 @@ import 'package:spentee/screens/insights_screen.dart';
 import 'package:spentee/screens/onboarding_screens.dart';
 import 'package:spentee/screens/profile_screen.dart';
 import 'package:spentee/screens/roast_screen.dart';
+import 'package:spentee/services/notification_service.dart';
 import 'package:spentee/state/app_state.dart';
 
 void main() {
@@ -21,10 +22,12 @@ void main() {
   late Directory tempDir;
 
   setUp(() async {
+    NotificationService.instance.setInitialisedForTesting(false, true);
     tempDir = await Directory.systemTemp.createTemp('spentee_batch5_');
   });
 
   tearDown(() async {
+    NotificationService.instance.setInitialisedForTesting(false, false);
     for (int i = 0; i < 5; i++) {
       try {
         if (await tempDir.exists()) {

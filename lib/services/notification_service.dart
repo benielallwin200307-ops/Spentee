@@ -8,6 +8,9 @@ import '../models/budget.dart';
 import '../models/roast.dart';
 import '../models/savings_goal.dart';
 import '../models/transaction.dart';
+import 'motivation_engine.dart';
+import 'notification_history_store.dart';
+import 'notification_insights_engine.dart';
 import 'roast_engine.dart';
 import 'roast_library.dart';
 import 'sensitive_spending_classifier.dart';
@@ -15,15 +18,59 @@ import 'sensitive_spending_classifier.dart';
 /// Notification IDs — keep them stable so cancel works correctly.
 class NotifId {
   static const int daily = 1;
-  static const int weekly = 2;
-  static const int roasts = 3; // Legacy ID / Morning Roast
-  static const int roastMorning = 3;
-  static const int roastEvening = 4;
-  // Legacy schedules to explicitly cancel
+  static const int weekly = 2; // Sunday 11:00 AM Weekly Spending Summary
+  static const int roasts = 3; // Legacy ID / Morning Roast (cancelled in migration)
+  static const int roastMorning = 3; // Legacy alias
+  static const int roastEvening = 4; // Legacy ID (cancelled in migration)
+  // Weekday slots at 11:00 AM (Mon/Wed/Fri = Roast, Tue/Thu/Sat = Motivation)
+  static const int roastMonday = 11;
+  static const int motivationTuesday = 12;
+  static const int roastWednesday = 13;
+  // Legacy schedules to explicitly cancel (14, 21)
   static const int legacyRoast2PM = 14;
+  static const int motivationThursday = 15;
+  static const int roastFriday = 16;
+  static const int motivationSaturday = 17;
   static const int legacyRoast9PM = 21;
-  // Budget alerts are fired imperatively via showBudgetAlert(); no fixed ID.
+  // Budget alerts are fired imperatively via showBudgetAlert(); IDs 100..999.
   static const int budgetBase = 100;
+
+  static const List<int> weekdaySlotIds = [
+    roastMonday,
+    motivationTuesday,
+    roastWednesday,
+    motivationThursday,
+    roastFriday,
+    motivationSaturday,
+  ];
+
+  static const List<int> legacyRoastIds = [
+    roastMorning,
+    roastEvening,
+    legacyRoast2PM,
+    legacyRoast9PM,
+  ];
+
+  static bool isRoastWeekday(int weekday) =>
+      weekday == DateTime.monday ||
+      weekday == DateTime.wednesday ||
+      weekday == DateTime.friday;
+
+  static bool isMotivationWeekday(int weekday) =>
+      weekday == DateTime.tuesday ||
+      weekday == DateTime.thursday ||
+      weekday == DateTime.saturday;
+
+  static int? idForWeekday(int weekday) => switch (weekday) {
+        DateTime.monday => roastMonday,
+        DateTime.tuesday => motivationTuesday,
+        DateTime.wednesday => roastWednesday,
+        DateTime.thursday => motivationThursday,
+        DateTime.friday => roastFriday,
+        DateTime.saturday => motivationSaturday,
+        DateTime.sunday => weekly,
+        _ => null,
+      };
 }
 
 /// Notification channel IDs.
@@ -76,10 +123,28 @@ class NotificationService {
   bool _preventAutoInitForTesting = false;
   Future<void> _scheduleQueue = Future<void>.value();
   final Map<int, ScheduledNotificationEntry> _trackedScheduled = {};
+  void Function(String payload)? _onTapPayloadHandler;
+  String? _pendingTapPayload;
 
   @visibleForTesting
   List<ScheduledNotificationEntry> get scheduledNotificationsForTesting =>
       List.unmodifiable(_trackedScheduled.values);
+
+  @visibleForTesting
+  String? get pendingTapPayloadForTesting => _pendingTapPayload;
+
+  @visibleForTesting
+  void simulateNotificationTapForTesting(String payload) =>
+      _dispatchTapPayload(payload);
+
+  void setNotificationTapHandler(void Function(String payload)? handler) {
+    _onTapPayloadHandler = handler;
+    if (handler != null && _pendingTapPayload != null) {
+      final pending = _pendingTapPayload!;
+      _pendingTapPayload = null;
+      handler(pending);
+    }
+  }
 
   @visibleForTesting
   void Function(String categoryName, int percent)? onBudgetAlertForTesting;
@@ -147,12 +212,20 @@ class NotificationService {
       tz.initializeTimeZones();
       await _configureLocalTimezone();
 
-      // Android initialisation — use the launcher icon.
+      // Android & iOS initialisation.
       const AndroidInitializationSettings androidSettings =
           AndroidInitializationSettings('@mipmap/ic_launcher');
+      const DarwinInitializationSettings darwinSettings =
+          DarwinInitializationSettings(
+        requestAlertPermission: false,
+        requestBadgePermission: false,
+        requestSoundPermission: false,
+      );
 
-      const InitializationSettings settings =
-          InitializationSettings(android: androidSettings);
+      const InitializationSettings settings = InitializationSettings(
+        android: androidSettings,
+        iOS: darwinSettings,
+      );
 
       await _plugin.initialize(
         settings,
@@ -161,6 +234,15 @@ class NotificationService {
       _initialised = true;
       // Create notification channels (Android 8+).
       await _createChannels();
+      try {
+        final launchDetails = await _plugin.getNotificationAppLaunchDetails();
+        final launchPayload = launchDetails?.notificationResponse?.payload;
+        if ((launchDetails?.didNotificationLaunchApp ?? false) &&
+            launchPayload != null &&
+            launchPayload.isNotEmpty) {
+          _dispatchTapPayload(launchPayload);
+        }
+      } catch (_) {}
       debugPrint('NotificationService: successfully initialised');
     } catch (e, st) {
       debugPrint('NotificationService init error: $e\n$st');
@@ -235,18 +317,26 @@ class NotificationService {
   /// Request Android 13+ POST_NOTIFICATIONS permission.
   /// Returns true if permission is granted (or not needed).
   Future<bool> requestPermission() async {
+    if (_useFakePluginForTesting) return true;
     if (!_initialised) {
       if (_initFuture != null) {
         await _initFuture;
       }
       if (!_initialised) return false;
     }
-    final android = _plugin
-        .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin>();
-    if (android == null) return true;
-    final granted = await android.requestNotificationsPermission();
-    return granted ?? false;
+    try {
+      final android = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      if (android != null) {
+        final granted = await android.requestNotificationsPermission();
+        return granted ?? false;
+      }
+    } catch (_) {}
+    try {
+      final status = await Permission.notification.request();
+      return status.isGranted;
+    } catch (_) {}
+    return false;
   }
 
   bool? _canScheduleExactAlarmsForTesting;
@@ -368,7 +458,7 @@ class NotificationService {
     await android.createNotificationChannel(const AndroidNotificationChannel(
       _Channel.roasts,
       'AI Roast & Motivation',
-      description: 'Daily motivational messages from your Spentee companion',
+      description: 'Mon/Wed/Fri AI Roasts and Tue/Thu/Sat Spending Motivation',
       importance: Importance.defaultImportance,
       playSound: true,
       enableVibration: true,
@@ -377,8 +467,30 @@ class NotificationService {
   }
 
   void _onNotificationTap(NotificationResponse response) {
-    // Navigation can be wired up here in future iterations.
-    debugPrint('Notification tapped: ${response.id}');
+    debugPrint('Notification tapped: ${response.id} (${response.payload})');
+    final payload = response.payload;
+    if (payload != null && payload.isNotEmpty) {
+      _dispatchTapPayload(payload);
+    }
+  }
+
+  void _dispatchTapPayload(String payload) {
+    final handler = _onTapPayloadHandler;
+    if (handler != null) {
+      handler(payload);
+    } else {
+      _pendingTapPayload = payload;
+    }
+  }
+
+  static int _stableCategoryHash(String category) {
+    final normalized = Budget.normalizeCategory(category);
+    int hash = 0x811c9dc5;
+    for (final unit in normalized.codeUnits) {
+      hash ^= unit;
+      hash = (hash * 0x01000193) & 0x7fffffff;
+    }
+    return hash;
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -424,28 +536,6 @@ class NotificationService {
     return (h, m);
   }
 
-  /// Resolves the scheduled hour/minute for AI Roasts while avoiding bursts close
-  /// to the daily reminder time when both are enabled.
-  static (int, int) _resolveRoastSlot({
-    String? preferredTime,
-    required bool dailyEnabled,
-    String? dailyTime,
-  }) {
-    var (hour, minute) = preferredTime != null && preferredTime.trim().isNotEmpty
-        ? _parseTime(preferredTime.trim(), defaultHour: 18, defaultMinute: 0)
-        : (18, 0);
-
-    if (dailyEnabled && dailyTime != null && dailyTime.trim().isNotEmpty) {
-      final (dailyH, dailyM) = _parseTime(dailyTime.trim());
-      final roastMins = hour * 60 + minute;
-      final dailyMins = dailyH * 60 + dailyM;
-      if ((roastMins - dailyMins).abs() < 90) {
-        hour = dailyH >= 12 ? (dailyH - 3).clamp(9, 21) : (dailyH + 3).clamp(9, 21);
-      }
-    }
-    return (hour, minute);
-  }
-
   Future<void> _platformCancel(int id) async {
     _trackedScheduled.remove(id);
     if (_useFakePluginForTesting) return;
@@ -487,7 +577,6 @@ class NotificationService {
       debugPrint('NotificationService: Cannot schedule daily reminder - initialization incomplete');
       return;
     }
-    await _platformCancel(NotifId.daily);
     final (hour, minute) = _parseTime(timeStr);
     final scheduleMode = await _determineScheduleMode();
     final effectiveNow = nowOverride != null
@@ -498,6 +587,21 @@ class NotificationService {
     const title = 'Daily Reminder';
     const body = 'Have you added all your expenses for today?';
 
+    final existing = _trackedScheduled[NotifId.daily];
+    if (existing != null &&
+        existing.accountUid == accountUid &&
+        existing.kind == 'daily' &&
+        existing.repeating &&
+        existing.title == title &&
+        existing.body == body &&
+        existing.scheduledAt.hour == scheduledAt.hour &&
+        existing.scheduledAt.minute == scheduledAt.minute &&
+        existing.scheduledAt.location.name == scheduledAt.location.name) {
+      return;
+    }
+
+    await _platformCancel(NotifId.daily);
+
     const androidDetails = AndroidNotificationDetails(
       _Channel.reminders,
       'Spending Reminders',
@@ -507,7 +611,7 @@ class NotificationService {
       playSound: true,
       enableVibration: true,
       channelShowBadge: true,
-      visibility: NotificationVisibility.public,
+      visibility: NotificationVisibility.private,
       category: AndroidNotificationCategory.reminder,
       icon: '@mipmap/ic_launcher',
     );
@@ -520,6 +624,7 @@ class NotificationService {
           body,
           scheduledAt,
           const NotificationDetails(android: androidDetails),
+          payload: 'route:add_transaction',
           androidScheduleMode: scheduleMode,
           uiLocalNotificationDateInterpretation:
               UILocalNotificationDateInterpretation.absoluteTime,
@@ -534,6 +639,7 @@ class NotificationService {
           body,
           scheduledAt,
           const NotificationDetails(android: androidDetails),
+          payload: 'route:add_transaction',
           androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
           uiLocalNotificationDateInterpretation:
               UILocalNotificationDateInterpretation.absoluteTime,
@@ -554,18 +660,25 @@ class NotificationService {
     );
   }
 
-  /// Schedule the Weekly Spending Summary every Sunday at 09:00.
+  /// Schedule the Weekly Spending Summary every Sunday at 11:00 AM local time
+  /// using verified transactions in the Monday 00:00 – Sunday 11:00 AM cutoff window.
   Future<void> scheduleWeeklyReminder({
+    List<Transaction> transactions = const [],
+    String language = 'English',
     DateTime? nowOverride,
     String accountUid = '',
   }) {
     return _enqueue(() => _scheduleWeeklyReminderInternal(
+          transactions: transactions,
+          language: language,
           nowOverride: nowOverride,
           accountUid: accountUid,
         ));
   }
 
   Future<void> _scheduleWeeklyReminderInternal({
+    required List<Transaction> transactions,
+    required String language,
     DateTime? nowOverride,
     String accountUid = '',
   }) async {
@@ -574,15 +687,32 @@ class NotificationService {
       debugPrint('NotificationService: Cannot schedule weekly reminder - initialization incomplete');
       return;
     }
-    await _platformCancel(NotifId.weekly);
     final scheduleMode = await _determineScheduleMode();
     final effectiveNow = nowOverride != null
         ? tz.TZDateTime.from(nowOverride, tz.local)
         : tz.TZDateTime.now(tz.local);
-    final scheduledAt = _nextSundayAt(9, 0, effectiveNow);
+    final scheduledAt = _nextSundayAt(11, 0, effectiveNow);
 
-    const title = '📊 Weekly Spending Summary';
-    const body = 'Your Spentee AI weekly cash-flow breakdown is ready!';
+    final report = NotificationInsightsEngine.computeWeeklySummary(
+      transactions: transactions,
+      sundayCutoff: scheduledAt,
+    );
+    final title = report.title;
+    final body = report.buildBody(language: language);
+
+    final existing = _trackedScheduled[NotifId.weekly];
+    if (existing != null &&
+        existing.accountUid == accountUid &&
+        existing.kind == 'weekly' &&
+        !existing.repeating &&
+        existing.title == title &&
+        existing.body == body &&
+        existing.scheduledAt.difference(scheduledAt).inSeconds.abs() < 60 &&
+        existing.scheduledAt.location.name == scheduledAt.location.name) {
+      return;
+    }
+
+    await _platformCancel(NotifId.weekly);
 
     const androidDetails = AndroidNotificationDetails(
       _Channel.reminders,
@@ -593,7 +723,7 @@ class NotificationService {
       playSound: true,
       enableVibration: true,
       channelShowBadge: true,
-      visibility: NotificationVisibility.public,
+      visibility: NotificationVisibility.private,
       category: AndroidNotificationCategory.reminder,
       icon: '@mipmap/ic_launcher',
     );
@@ -606,12 +736,12 @@ class NotificationService {
           body,
           scheduledAt,
           const NotificationDetails(android: androidDetails),
+          payload: 'route:insights',
           androidScheduleMode: scheduleMode,
           uiLocalNotificationDateInterpretation:
               UILocalNotificationDateInterpretation.absoluteTime,
-          matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
         );
-        debugPrint('NotificationService: weekly reminder scheduled (mode: $scheduleMode)');
+        debugPrint('NotificationService: weekly summary scheduled for ${scheduledAt.toIso8601String()} (mode: $scheduleMode)');
       } catch (e) {
         debugPrint('NotificationService: fallback inexact schedule weekly: $e');
         await _plugin.zonedSchedule(
@@ -620,10 +750,10 @@ class NotificationService {
           body,
           scheduledAt,
           const NotificationDetails(android: androidDetails),
+          payload: 'route:insights',
           androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
           uiLocalNotificationDateInterpretation:
               UILocalNotificationDateInterpretation.absoluteTime,
-          matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
         );
       }
     }
@@ -636,11 +766,11 @@ class NotificationService {
       scheduledAt: scheduledAt,
       accountUid: accountUid,
       kind: 'weekly',
-      repeating: true,
+      repeating: false,
     );
   }
 
-  /// Cancel all scheduled roast reminders and legacy schedules (2:00 PM, 9:00 PM).
+  /// Cancel all scheduled roast & motivation weekday slots plus legacy IDs (3, 4, 14, 21).
   Future<void> cancelRoastReminders() {
     return _enqueue(() => _cancelRoastRemindersInternal());
   }
@@ -648,13 +778,15 @@ class NotificationService {
   Future<void> _cancelRoastRemindersInternal() async {
     final ready = await _ensureInitialised();
     if (!ready) return;
-    await _platformCancel(NotifId.roastMorning);
-    await _platformCancel(NotifId.roastEvening);
-    await _platformCancel(NotifId.legacyRoast2PM);
-    await _platformCancel(NotifId.legacyRoast9PM);
+    for (final legacyId in NotifId.legacyRoastIds) {
+      await _platformCancel(legacyId);
+    }
+    for (final slotId in NotifId.weekdaySlotIds) {
+      await _platformCancel(slotId);
+    }
   }
 
-  /// Backward-compatible single method delegating to roast scheduling.
+  /// Backward-compatible single method delegating to alternating Roast & Motivation scheduling.
   Future<void> scheduleRoastReminder({
     List<Transaction> transactions = const [],
     List<Budget> budgets = const [],
@@ -662,6 +794,8 @@ class NotificationService {
     String language = 'English',
     RoastIntensity intensity = RoastIntensity.savage,
     List<String> recentRoastIds = const [],
+    List<NotificationHistoryEntry> notificationHistory = const [],
+    void Function(List<NotificationHistoryEntry> updated)? onHistoryUpdated,
     bool enabled = true,
     bool isAuthenticated = true,
     String accountUid = '',
@@ -677,6 +811,8 @@ class NotificationService {
       language: language,
       intensity: intensity,
       recentRoastIds: recentRoastIds,
+      notificationHistory: notificationHistory,
+      onHistoryUpdated: onHistoryUpdated,
       enabled: enabled,
       isAuthenticated: isAuthenticated,
       accountUid: accountUid,
@@ -687,10 +823,9 @@ class NotificationService {
     );
   }
 
-  /// Schedules at most one next upcoming, one-shot, account-scoped AI Roast
-  /// notification when roasts are enabled, an account is authenticated, and
-  /// verified transaction context exists. Never uses indefinite repeating alarms
-  /// that freeze stale spending text across days or accounts.
+  /// Schedules alternating one-shot notifications at 11:00 AM across the upcoming
+  /// week (Mon/Wed/Fri = AI Roast, Tue/Thu/Sat = Spending Motivation, skipping Sunday).
+  /// Never repeats indefinite stale text across weeks and cleans up legacy IDs.
   Future<void> scheduleRoastReminders({
     List<Transaction> transactions = const [],
     List<Budget> budgets = const [],
@@ -698,6 +833,8 @@ class NotificationService {
     String language = 'English',
     RoastIntensity intensity = RoastIntensity.savage,
     List<String> recentRoastIds = const [],
+    List<NotificationHistoryEntry> notificationHistory = const [],
+    void Function(List<NotificationHistoryEntry> updated)? onHistoryUpdated,
     bool enabled = true,
     bool isAuthenticated = true,
     String accountUid = '',
@@ -713,12 +850,11 @@ class NotificationService {
           language: language,
           intensity: intensity,
           recentRoastIds: recentRoastIds,
+          notificationHistory: notificationHistory,
+          onHistoryUpdated: onHistoryUpdated,
           enabled: enabled,
           isAuthenticated: isAuthenticated,
           accountUid: accountUid,
-          preferredTime: preferredTime,
-          dailyEnabled: dailyEnabled,
-          dailyTime: dailyTime,
           nowOverride: nowOverride,
         ));
   }
@@ -730,12 +866,11 @@ class NotificationService {
     required String language,
     required RoastIntensity intensity,
     required List<String> recentRoastIds,
+    List<NotificationHistoryEntry> notificationHistory = const [],
+    void Function(List<NotificationHistoryEntry> updated)? onHistoryUpdated,
     required bool enabled,
     required bool isAuthenticated,
     required String accountUid,
-    String? preferredTime,
-    required bool dailyEnabled,
-    String? dailyTime,
     DateTime? nowOverride,
   }) async {
     final ready = await _ensureInitialised();
@@ -744,120 +879,200 @@ class NotificationService {
       return;
     }
 
+    // Always migrate & remove legacy IDs (3, 4, 14, 21).
+    for (final legacyId in NotifId.legacyRoastIds) {
+      await _platformCancel(legacyId);
+    }
+
     if (!enabled || !isAuthenticated) {
-      await _cancelRoastRemindersInternal();
+      for (final slotId in NotifId.weekdaySlotIds) {
+        await _platformCancel(slotId);
+      }
       return;
     }
 
-    final (hour, minute) = _resolveRoastSlot(
-      preferredTime: preferredTime,
-      dailyEnabled: dailyEnabled,
-      dailyTime: dailyTime,
-    );
     final effectiveNow = nowOverride != null
         ? tz.TZDateTime.from(nowOverride, tz.local)
         : tz.TZDateTime.now(tz.local);
-    final scheduledAt = _nextInstanceOf(hour, minute, effectiveNow);
+    final first11Am = _nextInstanceOf(11, 0, effectiveNow);
     final canonLang = RoastLibrary.normalizeLanguage(language);
-
-    // Evaluate financial state as of the actual scheduled delivery timestamp
-    // so claims about "today" or "this month" stay accurate when delivered.
-    final roast = DynamicRoastEngine.generateNotificationRoast(
-      transactions: transactions,
-      budgets: budgets,
-      savingsGoals: savingsGoals,
-      language: canonLang,
-      intensity: intensity,
-      recentRoastIds: recentRoastIds,
-      referenceDate: scheduledAt,
-    );
-
-    if (roast == null) {
-      await _cancelRoastRemindersInternal();
-      return;
-    }
-
-    const title = '🔥 Spentee AI Roast';
-    final existing = _trackedScheduled[NotifId.roasts];
-    if (existing != null &&
-        existing.accountUid == accountUid &&
-        existing.channelId == _Channel.roasts &&
-        existing.title == title &&
-        existing.body == roast.text &&
-        existing.scheduledAt.difference(scheduledAt).inSeconds.abs() < 60 &&
-        existing.scheduledAt.isAfter(effectiveNow) &&
-        !_trackedScheduled.containsKey(NotifId.roastEvening) &&
-        !_trackedScheduled.containsKey(NotifId.legacyRoast2PM) &&
-        !_trackedScheduled.containsKey(NotifId.legacyRoast9PM)) {
-      return;
-    }
-
-    // Cancel stale, legacy, and duplicate slots before scheduling the fresh one-shot roast
-    await _cancelRoastRemindersInternal();
-
     final scheduleMode = await _determineScheduleMode();
-    await _scheduleSingleRoast(
-      id: NotifId.roasts,
-      title: title,
-      body: roast.text,
-      scheduledAt: scheduledAt,
-      accountUid: accountUid,
-      situation: roast.situation,
-      scheduleMode: scheduleMode,
-    );
 
+    var workingHistory = List<NotificationHistoryEntry>.from(notificationHistory);
+    final usedRoastIdsInBatch = List<String>.from(recentRoastIds);
+    String? prevBatchRoastId;
+    String? prevBatchRoastText;
+
+    for (int dayOffset = 0; dayOffset < 7; dayOffset++) {
+      final slotTime = first11Am.add(Duration(days: dayOffset));
+      final weekday = slotTime.weekday;
+      final dateKey = NotificationHistoryEntry.formatDateKey(slotTime);
+
+      // Sunday is exclusively reserved for Weekly Spending Summary.
+      if (weekday == DateTime.sunday) {
+        continue;
+      }
+
+      final slotId = NotifId.idForWeekday(weekday);
+      if (slotId == null) continue;
+
+      if (NotifId.isRoastWeekday(weekday)) {
+        final roast = DynamicRoastEngine.generateNotificationRoast(
+          transactions: transactions,
+          budgets: budgets,
+          savingsGoals: savingsGoals,
+          language: canonLang,
+          intensity: intensity,
+          previousRoastId: prevBatchRoastId,
+          previousRoastText: prevBatchRoastText,
+          recentRoastIds: usedRoastIdsInBatch,
+          history: workingHistory,
+          referenceDate: slotTime,
+        );
+
+        if (roast == null) {
+          await _platformCancel(slotId);
+          workingHistory = NotificationHistoryStore.removeSlotEntry(
+            workingHistory,
+            kind: 'roast',
+            dateKey: dateKey,
+          );
+          continue;
+        }
+
+        const title = '🔥 Spentee AI Roast';
+        await _scheduleWeekdayOneShot(
+          id: slotId,
+          kind: 'roast',
+          title: title,
+          body: roast.text,
+          scheduledAt: slotTime,
+          accountUid: accountUid,
+          situation: roast.situation,
+          scheduleMode: scheduleMode,
+          payload: 'route:roast',
+        );
+
+        prevBatchRoastId = roast.id;
+        prevBatchRoastText = roast.text;
+        if (roast.id.isNotEmpty) {
+          usedRoastIdsInBatch.remove(roast.id);
+          usedRoastIdsInBatch.add(roast.id);
+        }
+        workingHistory = NotificationHistoryStore.upsertEntry(
+          workingHistory,
+          NotificationHistoryEntry(
+            messageId: roast.id.isNotEmpty ? roast.id : 'roast_${roast.text.hashCode}',
+            kind: 'roast',
+            theme: roast.situation?.name ?? roast.category,
+            observation: '${roast.situation?.name ?? roast.category}:${roast.category}',
+            dateKey: dateKey,
+            scheduledFor: slotTime,
+          ),
+        );
+      } else if (NotifId.isMotivationWeekday(weekday)) {
+        final mot = DynamicMotivationEngine.generateNotificationMotivation(
+          transactions: transactions,
+          budgets: budgets,
+          savingsGoals: savingsGoals,
+          language: canonLang,
+          history: workingHistory,
+          referenceDate: slotTime,
+        );
+
+        const title = '💚 Spentee Spending Motivation';
+        await _scheduleWeekdayOneShot(
+          id: slotId,
+          kind: 'motivation',
+          title: title,
+          body: mot.item.text,
+          scheduledAt: slotTime,
+          accountUid: accountUid,
+          situation: null,
+          scheduleMode: scheduleMode,
+          payload: 'route:insights',
+        );
+
+        workingHistory = NotificationHistoryStore.upsertEntry(
+          workingHistory,
+          NotificationHistoryEntry(
+            messageId: mot.item.id,
+            kind: 'motivation',
+            theme: mot.item.theme.name,
+            observation: mot.observationKey,
+            dateKey: dateKey,
+            scheduledFor: slotTime,
+          ),
+        );
+      }
+    }
+
+    onHistoryUpdated?.call(workingHistory);
     debugPrint(
-      'NotificationService: scheduled one-shot roast at ${scheduledAt.toIso8601String()} ($canonLang)',
+      'NotificationService: scheduled Mon/Wed/Fri Roast & Tue/Thu/Sat Motivation ($canonLang)',
     );
   }
 
-  Future<void> _scheduleSingleRoast({
+  Future<void> _scheduleWeekdayOneShot({
     required int id,
+    required String kind,
     required String title,
     required String body,
     required tz.TZDateTime scheduledAt,
     required String accountUid,
     required RoastCategory? situation,
     required AndroidScheduleMode scheduleMode,
+    required String payload,
   }) async {
+    final existing = _trackedScheduled[id];
+    if (existing != null &&
+        existing.accountUid == accountUid &&
+        existing.kind == kind &&
+        !existing.repeating &&
+        existing.title == title &&
+        existing.body == body &&
+        existing.scheduledAt.difference(scheduledAt).inSeconds.abs() < 60 &&
+        existing.scheduledAt.location.name == scheduledAt.location.name) {
+      return;
+    }
+
+    await _platformCancel(id);
+
+    final channelDescription = kind == 'motivation'
+        ? 'Spending motivation notification'
+        : 'AI roast notification';
+
     if (!_useFakePluginForTesting) {
+      final androidDetails = AndroidNotificationDetails(
+        _Channel.roasts,
+        'AI Roast & Motivation',
+        channelDescription: channelDescription,
+        importance: Importance.defaultImportance,
+        priority: Priority.defaultPriority,
+        visibility: NotificationVisibility.private,
+        icon: '@mipmap/ic_launcher',
+      );
       try {
         await _plugin.zonedSchedule(
           id,
           title,
           body,
           scheduledAt,
-          const NotificationDetails(
-            android: AndroidNotificationDetails(
-              _Channel.roasts,
-              'AI Roast & Motivation',
-              channelDescription: 'Daily AI roast notification',
-              importance: Importance.defaultImportance,
-              priority: Priority.defaultPriority,
-              icon: '@mipmap/ic_launcher',
-            ),
-          ),
+          NotificationDetails(android: androidDetails),
+          payload: payload,
           androidScheduleMode: scheduleMode,
           uiLocalNotificationDateInterpretation:
               UILocalNotificationDateInterpretation.absoluteTime,
         );
       } catch (e) {
-        debugPrint('NotificationService: fallback inexact single roast ($id): $e');
+        debugPrint('NotificationService: fallback inexact $kind ($id): $e');
         await _plugin.zonedSchedule(
           id,
           title,
           body,
           scheduledAt,
-          const NotificationDetails(
-            android: AndroidNotificationDetails(
-              _Channel.roasts,
-              'AI Roast & Motivation',
-              channelDescription: 'Daily AI roast notification',
-              importance: Importance.defaultImportance,
-              priority: Priority.defaultPriority,
-              icon: '@mipmap/ic_launcher',
-            ),
-          ),
+          NotificationDetails(android: androidDetails),
+          payload: payload,
           androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
           uiLocalNotificationDateInterpretation:
               UILocalNotificationDateInterpretation.absoluteTime,
@@ -872,7 +1087,7 @@ class NotificationService {
       body: body,
       scheduledAt: scheduledAt,
       accountUid: accountUid,
-      kind: 'roast',
+      kind: kind,
       repeating: false,
       situation: situation,
     );
@@ -889,7 +1104,7 @@ class NotificationService {
       debugPrint('NotificationService: Cannot show budget alert - initialization incomplete');
       return;
     }
-    final id = NotifId.budgetBase + categoryName.hashCode.abs() % 100;
+    final id = NotifId.budgetBase + (_stableCategoryHash(categoryName) % 900);
     final isSensitive =
         SensitiveSpendingClassifier.isSensitiveCategory(categoryName);
     final alertTitle = isSensitive
@@ -906,26 +1121,29 @@ class NotificationService {
         : (percent >= 100
             ? 'You have exceeded your $categoryName budget!'
             : 'You have used $percent% of your $categoryName budget.');
-    await _plugin.show(
-      id,
-      alertTitle,
-      alertBody,
-      const NotificationDetails(
-        android: AndroidNotificationDetails(
-          _Channel.budget,
-          'Budget Alerts',
-          channelDescription: 'Budget threshold alert',
-          importance: Importance.max,
-          priority: Priority.max,
-          playSound: true,
-          enableVibration: true,
-          channelShowBadge: true,
-          visibility: NotificationVisibility.public,
-          category: AndroidNotificationCategory.alarm,
-          icon: '@mipmap/ic_launcher',
+    if (!_useFakePluginForTesting) {
+      await _plugin.show(
+        id,
+        alertTitle,
+        alertBody,
+        const NotificationDetails(
+          android: AndroidNotificationDetails(
+            _Channel.budget,
+            'Budget Alerts',
+            channelDescription: 'Budget threshold alert',
+            importance: Importance.max,
+            priority: Priority.max,
+            playSound: true,
+            enableVibration: true,
+            channelShowBadge: true,
+            visibility: NotificationVisibility.private,
+            category: AndroidNotificationCategory.alarm,
+            icon: '@mipmap/ic_launcher',
+          ),
         ),
-      ),
-    );
+        payload: 'route:budgets',
+      );
+    }
     debugPrint('NotificationService: budget alert for $categoryName at $percent%');
   }
 
@@ -965,6 +1183,8 @@ class NotificationService {
     String language = 'English',
     RoastIntensity intensity = RoastIntensity.savage,
     List<String> recentRoastIds = const [],
+    List<NotificationHistoryEntry> notificationHistory = const [],
+    void Function(List<NotificationHistoryEntry> updated)? onHistoryUpdated,
     bool isAuthenticated = true,
     String accountUid = '',
     String? roastTime,
@@ -980,9 +1200,10 @@ class NotificationService {
           language: language,
           intensity: intensity,
           recentRoastIds: recentRoastIds,
+          notificationHistory: notificationHistory,
+          onHistoryUpdated: onHistoryUpdated,
           isAuthenticated: isAuthenticated,
           accountUid: accountUid,
-          roastTime: roastTime,
           nowOverride: nowOverride,
         ));
   }
@@ -996,9 +1217,10 @@ class NotificationService {
     required String language,
     required RoastIntensity intensity,
     required List<String> recentRoastIds,
+    List<NotificationHistoryEntry> notificationHistory = const [],
+    void Function(List<NotificationHistoryEntry> updated)? onHistoryUpdated,
     required bool isAuthenticated,
     required String accountUid,
-    String? roastTime,
     DateTime? nowOverride,
   }) async {
     final ready = await _ensureInitialised();
@@ -1016,9 +1238,10 @@ class NotificationService {
     final weekly = notifications['weekly'] ?? false;
     final roasts = notifications['roasts'] ?? false;
 
-    // Explicitly clean up legacy schedules (2:00 PM and 9:00 PM)
-    await _platformCancel(NotifId.legacyRoast2PM);
-    await _platformCancel(NotifId.legacyRoast9PM);
+    // Explicitly clean up legacy schedules (IDs 3, 4, 14, 21).
+    for (final legacyId in NotifId.legacyRoastIds) {
+      await _platformCancel(legacyId);
+    }
 
     if (daily) {
       await _scheduleDailyReminderInternal(
@@ -1032,6 +1255,8 @@ class NotificationService {
 
     if (weekly) {
       await _scheduleWeeklyReminderInternal(
+        transactions: transactions,
+        language: language,
         nowOverride: nowOverride,
         accountUid: accountUid,
       );
@@ -1047,12 +1272,11 @@ class NotificationService {
         language: language,
         intensity: intensity,
         recentRoastIds: recentRoastIds,
+        notificationHistory: notificationHistory,
+        onHistoryUpdated: onHistoryUpdated,
         enabled: true,
         isAuthenticated: true,
         accountUid: accountUid,
-        preferredTime: roastTime,
-        dailyEnabled: daily,
-        dailyTime: notificationTime,
         nowOverride: nowOverride,
       );
     } else {

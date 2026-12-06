@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -14,6 +15,7 @@ import '../services/roast_engine.dart';
 import '../services/roast_library.dart';
 import '../services/financial_calculator.dart';
 import '../services/sync_service.dart';
+import '../services/notification_history_store.dart';
 import '../services/notification_service.dart';
 // ignore_for_file: depend_on_referenced_packages
 import '../utils/date_restriction.dart';
@@ -318,10 +320,24 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  StreamSubscription<dynamic>? _authStateSub;
+  Timer? _syncRescheduleTimer;
+
+  void _scheduleSyncedNotificationRefresh() {
+    if (!NotificationService.instance.shouldRunReschedule) return;
+    _syncRescheduleTimer?.cancel();
+    _syncRescheduleTimer = Timer(const Duration(milliseconds: 250), () {
+      _syncRescheduleTimer = null;
+      if (_isAuthenticated && _userUid.isNotEmpty) {
+        rescheduleNotifications();
+      }
+    });
+  }
+
   AppState() {
     // Listen to Firebase auth state changes to keep session synchronized
     try {
-      AuthService.instance.authStateChanges.listen((user) async {
+      _authStateSub = AuthService.instance.authStateChanges.listen((user) async {
       if (user == null && _isAuthenticated && !_userUid.startsWith('local_')) {
         if (_userUid.isNotEmpty) {
           _saveUserPrefsToProfile(_userUid);
@@ -334,6 +350,8 @@ class AppState extends ChangeNotifier {
         _isAuthenticated = false;
         _requiresEmailVerification = false;
         _userUid = '';
+        _userName = 'User';
+        _userEmail = '';
         _transactions.clear();
         _openingBalance = 0.0;
         _openingBalanceUpdatedAt = null;
@@ -346,6 +364,7 @@ class AppState extends ChangeNotifier {
         _tourReplayRequested = false;
         _savingsGoals.clear();
         _debts.clear();
+        _resetAiAndConsentState();
         _resetUserNotificationAndRoastState();
         _resetCategoriesToDefaults();
         SyncService.instance.stopListening();
@@ -361,9 +380,11 @@ class AppState extends ChangeNotifier {
         _requiresEmailVerification =
             AuthService.shouldEnforceVerificationForUser(user);
         _userUid = user.uid;
-        _userEmail = user.email ?? _userEmail;
+        _userEmail = user.email ?? (isDifferentUser ? '' : _userEmail);
         if (user.displayName != null && user.displayName!.isNotEmpty) {
           _userName = user.displayName!;
+        } else if (isDifferentUser) {
+          _userName = 'Spentee User';
         }
         if (_userProfiles.containsKey(user.uid) &&
             _userProfiles[user.uid]['selectedMascot'] != null) {
@@ -376,7 +397,8 @@ class AppState extends ChangeNotifier {
           } catch (e) {
             debugPrint('Notification cancel error on user switch: $e');
           }
-          _loadUserPrefsFromProfile(user.uid);
+          _resetAiAndConsentState();
+          _loadUserPrefsFromProfile(user.uid, preserveOnboardingLang: prevUid.isEmpty);
           _viewedBudgetSummaryMonths.clear();
           _hasCompletedAppTour = false;
           _appTourResumeStep = 0;
@@ -405,6 +427,15 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       debugPrint('Auth listener init error: $e');
     }
+  }
+
+  @override
+  void dispose() {
+    _syncRescheduleTimer?.cancel();
+    _syncRescheduleTimer = null;
+    _authStateSub?.cancel();
+    _authStateSub = null;
+    super.dispose();
   }
 
   bool _requiresEmailVerification = false;
@@ -478,7 +509,7 @@ class AppState extends ChangeNotifier {
       _transactions.sort((a, b) => b.date.compareTo(a.date));
       _recalculateBalance();
       refreshRoast();
-      rescheduleNotifications();
+      _scheduleSyncedNotificationRefresh();
       notifyListeners();
       saveTransactionsToStorage();
     };
@@ -514,7 +545,7 @@ class AppState extends ChangeNotifier {
       }
       await ensureMonthlyBudgetsInitialized();
       refreshRoast();
-      rescheduleNotifications();
+      _scheduleSyncedNotificationRefresh();
       notifyListeners();
       await saveBudgetsToStorage();
     };
@@ -675,9 +706,19 @@ class AppState extends ChangeNotifier {
         _userGender = _selectedMascot;
         changed = true;
       }
-      if (profileData['selectedLanguage'] != null && profileData['selectedLanguage'] != _selectedLanguage) {
-        _selectedLanguage = profileData['selectedLanguage'];
-        changed = true;
+      bool languageChanged = false;
+      if (profileData['selectedLanguage'] != null) {
+        final normRemoteLang =
+            RoastLibrary.normalizeLanguage(profileData['selectedLanguage'].toString());
+        if (normRemoteLang != _selectedLanguage) {
+          _selectedLanguage = normRemoteLang;
+          _roastCycleIndex = 0;
+          if (_userUid.isNotEmpty) {
+            _saveUserPrefsToProfile(_userUid);
+          }
+          changed = true;
+          languageChanged = true;
+        }
       }
       if (profileData['displayTheme'] != null && profileData['displayTheme'] != _displayTheme) {
         _displayTheme = profileData['displayTheme'];
@@ -741,9 +782,15 @@ class AppState extends ChangeNotifier {
           balanceChanged = true;
         }
       }
-      if (balanceChanged) {
+      if (balanceChanged || languageChanged) {
         refreshRoast();
-        saveTransactionsToStorage();
+        if (balanceChanged) {
+          saveTransactionsToStorage();
+        }
+        if (languageChanged) {
+          _scheduleSyncedNotificationRefresh();
+          saveToStorage();
+        }
       }
       if (changed) {
         notifyListeners();
@@ -884,7 +931,8 @@ class AppState extends ChangeNotifier {
         } catch (e) {
           debugPrint('Notification cancel error on user switch: $e');
         }
-        _loadUserPrefsFromProfile(targetUid);
+        _resetAiAndConsentState();
+        _loadUserPrefsFromProfile(targetUid, preserveOnboardingLang: previousUid.isEmpty);
         _viewedBudgetSummaryMonths.clear();
         _hasCompletedAppTour = false;
         _appTourResumeStep = 0;
@@ -914,6 +962,7 @@ class AppState extends ChangeNotifier {
     await loadSavingsGoalsFromStorage();
     await loadDebtsFromStorage();
     await loadCategoriesFromStorage();
+    await loadChatSessionsFromDisk();
     await ensureMonthlyBudgetsInitialized();
     if (_hasCompletedOnboarding) {
       await saveAppTourToStorage();
@@ -970,6 +1019,8 @@ class AppState extends ChangeNotifier {
     _isAuthenticated = false;
     _requiresEmailVerification = false;
     _userUid = '';
+    _userName = 'User';
+    _userEmail = '';
     _transactions.clear();
     _openingBalance = 0.0;
     _openingBalanceUpdatedAt = null;
@@ -982,9 +1033,7 @@ class AppState extends ChangeNotifier {
     _tourReplayRequested = false;
     _savingsGoals.clear();
     _debts.clear();
-    _chatMessages.clear();
-    _chatHistorySessions.clear();
-    _userConsentedToDataAnalysis = false;
+    _resetAiAndConsentState();
     _resetUserNotificationAndRoastState();
     _resetCategoriesToDefaults();
     refreshRoast();
@@ -1165,6 +1214,8 @@ class AppState extends ChangeNotifier {
         'userUid': _userUid,
         'userProfiles': _userProfiles,
         'recentRoastIds': _recentRoastIds,
+        'notificationHistory':
+            _notificationHistory.map((e) => e.toJson()).toList(),
         'roastIntensity': _roastIntensity.name,
         'userConsentedToDataAnalysis': _userConsentedToDataAnalysis,
         'hasCompletedOnboarding': _hasCompletedOnboarding,
@@ -1254,6 +1305,20 @@ class AppState extends ChangeNotifier {
                   .where((e) => e.isNotEmpty),
             );
           }
+          if (data['notificationHistory'] is List) {
+            _notificationHistory.clear();
+            for (final item in (data['notificationHistory'] as List)) {
+              if (item is Map) {
+                try {
+                  _notificationHistory.add(
+                    NotificationHistoryEntry.fromJson(
+                      Map<String, dynamic>.from(item),
+                    ),
+                  );
+                } catch (_) {}
+              }
+            }
+          }
           if (data.containsKey('roastIntensity') &&
               data['roastIntensity'] != null) {
             _roastIntensity = RoastIntensity.values.firstWhere(
@@ -1322,8 +1387,13 @@ class AppState extends ChangeNotifier {
           _userProfiles[_userUid] is Map &&
           ((_userProfiles[_userUid] as Map).containsKey('notifications') ||
               (_userProfiles[_userUid] as Map).containsKey('notificationTime') ||
+              (_userProfiles[_userUid] as Map).containsKey('selectedLanguage') ||
               (_userProfiles[_userUid] as Map).containsKey('roastIntensity') ||
-              (_userProfiles[_userUid] as Map).containsKey('recentRoastIds'))) {
+              (_userProfiles[_userUid] as Map).containsKey('recentRoastIds') ||
+              (_userProfiles[_userUid] as Map)
+                  .containsKey('notificationHistory') ||
+              (_userProfiles[_userUid] as Map)
+                  .containsKey('userConsentedToDataAnalysis'))) {
         _loadUserPrefsFromProfile(_userUid);
       }
       if (_isAuthenticated && _userUid.isNotEmpty && !_userUid.startsWith('local_')) {
@@ -1362,8 +1432,16 @@ class AppState extends ChangeNotifier {
   String get selectedLanguage => _selectedLanguage;
 
   void setLanguage(String lang) {
-    _selectedLanguage = lang;
+    final normalized = RoastLibrary.normalizeLanguage(lang);
+    if (_selectedLanguage != normalized) {
+      _roastCycleIndex = 0;
+    }
+    _selectedLanguage = normalized;
+    if (_userUid.isNotEmpty) {
+      _saveUserPrefsToProfile(_userUid);
+    }
     refreshRoast();
+    rescheduleNotifications();
     notifyListeners();
     saveToStorage();
   }
@@ -1414,15 +1492,37 @@ class AppState extends ChangeNotifier {
   };
   Map<String, bool> get notifications => Map.unmodifiable(_notifications);
 
-  void _resetUserNotificationAndRoastState() {
+  final List<NotificationHistoryEntry> _notificationHistory = [];
+  List<NotificationHistoryEntry> get notificationHistory =>
+      List.unmodifiable(_notificationHistory);
+
+  void updateNotificationHistoryFromScheduler(
+    String targetUid,
+    List<NotificationHistoryEntry> updated,
+  ) {
+    if (targetUid != _userUid || !_canScheduleUserNotifications) return;
+    _notificationHistory
+      ..clear()
+      ..addAll(updated);
+    if (_userUid.isNotEmpty) {
+      _saveUserPrefsToProfile(_userUid);
+    }
+    saveToStorage();
+  }
+
+  void _resetUserNotificationAndRoastState({bool preserveLanguage = false}) {
     _notifications['daily'] = true;
     _notifications['weekly'] = true;
     _notifications['budget'] = true;
     _notifications['roasts'] = true;
     _notifications['puzzles'] = false;
     _notificationTime = '22:00';
+    if (!preserveLanguage) {
+      _selectedLanguage = 'English';
+    }
     _roastIntensity = RoastIntensity.savage;
     _recentRoastIds.clear();
+    _notificationHistory.clear();
     _cachedRoast = null;
     _roastCycleIndex = 0;
   }
@@ -1435,20 +1535,38 @@ class AppState extends ChangeNotifier {
         : <String, dynamic>{};
     existing['notifications'] = Map<String, bool>.from(_notifications);
     existing['notificationTime'] = _notificationTime;
+    existing['selectedLanguage'] = _selectedLanguage;
     existing['roastIntensity'] = _roastIntensity.name;
     existing['recentRoastIds'] = List<String>.from(_recentRoastIds);
+    existing['notificationHistory'] =
+        _notificationHistory.map((e) => e.toJson()).toList();
+    existing['userConsentedToDataAnalysis'] = _userConsentedToDataAnalysis;
     _userProfiles[targetUid] = existing;
   }
 
-  void _loadUserPrefsFromProfile(String uid) {
-    _resetUserNotificationAndRoastState();
-    if (uid.isEmpty || _userProfiles[uid] is! Map) return;
-    final profile = _userProfiles[uid] as Map;
+  void _loadUserPrefsFromProfile(String uid, {bool preserveOnboardingLang = false}) {
+    final profile =
+        (uid.isNotEmpty && _userProfiles[uid] is Map) ? _userProfiles[uid] as Map : null;
+    final hasSavedLang = profile != null &&
+        profile['selectedLanguage'] != null &&
+        profile['selectedLanguage'].toString().trim().isNotEmpty;
+    _resetUserNotificationAndRoastState(
+      preserveLanguage: preserveOnboardingLang && !hasSavedLang,
+    );
+    _userConsentedToDataAnalysis =
+        profile != null && profile['userConsentedToDataAnalysis'] is bool
+            ? profile['userConsentedToDataAnalysis'] as bool
+            : false;
+    if (profile == null) return;
     if (profile['notificationTime'] != null) {
       final savedTime = profile['notificationTime'].toString().trim();
       if (savedTime.isNotEmpty) {
         _notificationTime = savedTime;
       }
+    }
+    if (hasSavedLang) {
+      _selectedLanguage =
+          RoastLibrary.normalizeLanguage(profile['selectedLanguage'].toString());
     }
     if (profile['notifications'] is Map) {
       (profile['notifications'] as Map).forEach((k, v) {
@@ -1467,6 +1585,19 @@ class AppState extends ChangeNotifier {
             .map((e) => e.toString())
             .where((e) => e.isNotEmpty),
       );
+    }
+    if (profile['notificationHistory'] is List) {
+      for (final item in (profile['notificationHistory'] as List)) {
+        if (item is Map) {
+          try {
+            _notificationHistory.add(
+              NotificationHistoryEntry.fromJson(
+                Map<String, dynamic>.from(item),
+              ),
+            );
+          } catch (_) {}
+        }
+      }
     }
   }
 
@@ -1524,39 +1655,26 @@ class AppState extends ChangeNotifier {
       }
       return;
     }
+    final scheduledUid = _userUid;
     switch (key) {
       case 'daily':
         if (value) {
           svc.scheduleDailyReminder(
             _notificationTime,
             _nowProvider(),
-            _userUid,
+            scheduledUid,
           );
         } else {
           svc.cancel(NotifId.daily);
-        }
-        if (_notifications['roasts'] == true) {
-          svc.scheduleRoastReminders(
-            transactions: _transactions,
-            budgets: _budgets,
-            savingsGoals: _savingsGoals,
-            language: _selectedLanguage,
-            intensity: _roastIntensity,
-            recentRoastIds: _recentRoastIds,
-            enabled: true,
-            isAuthenticated: true,
-            accountUid: _userUid,
-            dailyEnabled: _notifications['daily'] == true,
-            dailyTime: _notificationTime,
-            nowOverride: _nowProvider(),
-          );
         }
         break;
       case 'weekly':
         if (value) {
           svc.scheduleWeeklyReminder(
+            transactions: _transactions,
+            language: _selectedLanguage,
             nowOverride: _nowProvider(),
-            accountUid: _userUid,
+            accountUid: scheduledUid,
           );
         } else {
           svc.cancel(NotifId.weekly);
@@ -1571,9 +1689,12 @@ class AppState extends ChangeNotifier {
             language: _selectedLanguage,
             intensity: _roastIntensity,
             recentRoastIds: _recentRoastIds,
+            notificationHistory: _notificationHistory,
+            onHistoryUpdated: (updated) =>
+                updateNotificationHistoryFromScheduler(scheduledUid, updated),
             enabled: true,
             isAuthenticated: true,
-            accountUid: _userUid,
+            accountUid: scheduledUid,
             dailyEnabled: _notifications['daily'] == true,
             dailyTime: _notificationTime,
             nowOverride: _nowProvider(),
@@ -1592,6 +1713,7 @@ class AppState extends ChangeNotifier {
   /// Re-applies all notifications with the current financial context.
   void rescheduleNotifications() {
     if (!NotificationService.instance.shouldRunReschedule) return;
+    final scheduledUid = _userUid;
     NotificationService.instance.rescheduleAll(
       notifications: _notifications,
       notificationTime: _notificationTime,
@@ -1601,8 +1723,11 @@ class AppState extends ChangeNotifier {
       language: _selectedLanguage,
       intensity: _roastIntensity,
       recentRoastIds: _recentRoastIds,
+      notificationHistory: _notificationHistory,
+      onHistoryUpdated: (updated) =>
+          updateNotificationHistoryFromScheduler(scheduledUid, updated),
       isAuthenticated: _canScheduleUserNotifications,
-      accountUid: _userUid,
+      accountUid: scheduledUid,
       nowOverride: _nowProvider(),
     );
   }
@@ -1886,11 +2011,10 @@ class AppState extends ChangeNotifier {
     }
     // Calculate previous spending for budget warnings before inserting
     double oldSpent = 0.0;
-    if (tx.type == TransactionType.expense) {
+    if (FinancialCalculator.isConsumptionExpense(tx)) {
       final normTargetCat = Budget.normalizeCategory(tx.category);
       for (final t in _transactions) {
-        if (!t.isDeleted &&
-            t.type == TransactionType.expense &&
+        if (FinancialCalculator.isConsumptionExpense(t) &&
             Budget.normalizeCategory(t.category) == normTargetCat &&
             t.date.year == tx.date.year &&
             t.date.month == tx.date.month) {
@@ -1910,7 +2034,7 @@ class AppState extends ChangeNotifier {
     SyncService.instance.syncTransaction(syncedTx);
 
     // Trigger budget alerts if thresholds (80% or 100%) were crossed
-    if (syncedTx.type == TransactionType.expense && !syncedTx.isDeleted) {
+    if (FinancialCalculator.isConsumptionExpense(syncedTx)) {
       _checkBudgetThresholds(
         category: syncedTx.category,
         date: syncedTx.date,
@@ -1926,6 +2050,9 @@ class AppState extends ChangeNotifier {
     required double oldSpentOnCategory,
   }) {
     if (_notifications['budget'] != true) return;
+    if (_isAuthenticated && requiresEmailVerification) return;
+    final now = _nowProvider();
+    if (date.year != now.year || date.month != now.month) return;
     final normTargetCat = Budget.normalizeCategory(category);
     final matchingBudgets = _budgets.where((b) =>
         !b.isDeleted &&
@@ -2075,11 +2202,10 @@ class AppState extends ChangeNotifier {
 
     // Compute previous spending on target category/month before applying edit
     double oldSpentOnTargetCategory = 0.0;
-    if (updatedTx.type == TransactionType.expense && !updatedTx.isDeleted) {
+    if (FinancialCalculator.isConsumptionExpense(updatedTx)) {
       final normTargetCat = Budget.normalizeCategory(updatedTx.category);
       for (final t in _transactions) {
-        if (!t.isDeleted &&
-            t.type == TransactionType.expense &&
+        if (FinancialCalculator.isConsumptionExpense(t) &&
             Budget.normalizeCategory(t.category) == normTargetCat &&
             t.date.year == updatedTx.date.year &&
             t.date.month == updatedTx.date.month) {
@@ -2134,7 +2260,7 @@ class AppState extends ChangeNotifier {
     await saveTransactionsToStorage();
     SyncService.instance.syncTransaction(syncedTx);
 
-    if (syncedTx.type == TransactionType.expense && !syncedTx.isDeleted) {
+    if (FinancialCalculator.isConsumptionExpense(syncedTx)) {
       _checkBudgetThresholds(
         category: syncedTx.category,
         date: syncedTx.date,
@@ -3766,6 +3892,10 @@ class AppState extends ChangeNotifier {
   void setRoastIntensity(RoastIntensity intensity) {
     if (_roastIntensity != intensity) {
       _roastIntensity = intensity;
+      _roastCycleIndex = 0;
+      if (_userUid.isNotEmpty) {
+        _saveUserPrefsToProfile(_userUid);
+      }
       refreshRoast();
       rescheduleNotifications();
       notifyListeners();
@@ -3839,7 +3969,22 @@ class AppState extends ChangeNotifier {
       referenceDate: _nowProvider(),
     );
     if (matching.isNotEmpty) {
-      _roastCycleIndex = (_roastCycleIndex + 1) % matching.length;
+      int nextIdx = (_roastCycleIndex + 1) % matching.length;
+      if (matching.length > 1 && _cachedRoast != null) {
+        for (int step = 1; step <= matching.length; step++) {
+          final candidateIdx = (_roastCycleIndex + step) % matching.length;
+          final candidate = matching[candidateIdx];
+          final sameId =
+              candidate.id.isNotEmpty && candidate.id == _cachedRoast!.id;
+          final sameText = candidate.text.trim().toLowerCase() ==
+              _cachedRoast!.text.trim().toLowerCase();
+          if (!sameId && !sameText) {
+            nextIdx = candidateIdx;
+            break;
+          }
+        }
+      }
+      _roastCycleIndex = nextIdx;
       _cachedRoast = matching[_roastCycleIndex];
       _recordRecentRoastId(_cachedRoast?.id);
     } else {
@@ -3854,6 +3999,17 @@ class AppState extends ChangeNotifier {
 
   bool _isAiResponding = false;
   bool get isAiResponding => _isAiResponding;
+
+  void _resetAiAndConsentState() {
+    _syncRescheduleTimer?.cancel();
+    _syncRescheduleTimer = null;
+    _chatMessages.clear();
+    _chatHistorySessions.clear();
+    _pendingConsentQuery = null;
+    _isAiResponding = false;
+    _userConsentedToDataAnalysis = false;
+    _currentSessionId = 'session_${DateTime.now().millisecondsSinceEpoch}';
+  }
 
   bool _userConsentedToDataAnalysis = false;
   bool get userConsentedToDataAnalysis => _userConsentedToDataAnalysis;
@@ -3962,6 +4118,9 @@ class AppState extends ChangeNotifier {
         availableBalance: _balance,
         recentRoastIds: _recentRoastIds,
         language: _selectedLanguage,
+        roastIntensity: _roastIntensity,
+        onRoastGenerated: _recordRecentRoastId,
+        referenceDate: _nowProvider(),
         userConsentedToDataAnalysis: _userConsentedToDataAnalysis,
         userMascot: _selectedMascot,
         conversationHistory: _chatMessages,
@@ -4046,6 +4205,9 @@ class AppState extends ChangeNotifier {
         availableBalance: _balance,
         recentRoastIds: _recentRoastIds,
         language: _selectedLanguage,
+        roastIntensity: _roastIntensity,
+        onRoastGenerated: _recordRecentRoastId,
+        referenceDate: _nowProvider(),
         userConsentedToDataAnalysis: _userConsentedToDataAnalysis,
         userMascot: _selectedMascot,
         conversationHistory: _chatMessages,

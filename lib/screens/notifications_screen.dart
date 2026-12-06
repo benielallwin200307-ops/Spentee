@@ -36,7 +36,7 @@ class NotificationsScreen extends StatelessWidget {
     _NotificationCardData(
       keyName: 'weekly',
       title: 'Weekly summary',
-      subtitle: 'Your spending report',
+      subtitle: 'Sunday 11 AM spending report',
       badgeAsset: 'Assets/extracted/notif_weekly.png',
     ),
     _NotificationCardData(
@@ -47,8 +47,8 @@ class NotificationsScreen extends StatelessWidget {
     ),
     _NotificationCardData(
       keyName: 'roasts',
-      title: 'Fun roasts',
-      subtitle: 'Get a daily laugh',
+      title: 'Roasts & motivation',
+      subtitle: 'Mon–Sat 11 AM alternating nudges',
       badgeAsset: 'Assets/extracted/notif_roasts.png',
     ),
   ];

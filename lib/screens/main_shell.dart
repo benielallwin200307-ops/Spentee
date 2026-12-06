@@ -7,10 +7,12 @@ import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_tour_overlay.dart';
 import 'add_transaction_screen.dart';
+import 'budget_management_screen.dart';
 import 'chat_screen.dart';
 import 'home_screen.dart';
 import 'insights_screen.dart';
 import 'profile_screen.dart';
+import 'roast_screen.dart';
 
 /// The Main Shell widget holding the persistent Bottom Navigation Bar and primary screens.
 /// Bottom Nav: Home | Insights | + (Add) | Spentee AI | Profile
@@ -66,11 +68,39 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _currentIndex = widget.initialIndex;
-    // Request Android 13+ POST_NOTIFICATIONS permission after first frame.
+    // Request Android 13+ POST_NOTIFICATIONS permission after first frame and bind tap handler.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       NotificationService.instance.requestPermission();
+      NotificationService.instance.setNotificationTapHandler(_handleNotificationPayload);
     });
+  }
+
+  void _handleNotificationPayload(String payload) {
+    if (!mounted || _isTourActive) return;
+    switch (payload) {
+      case 'route:insights':
+        setState(() => _currentIndex = 1);
+        break;
+      case 'route:roast':
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const RoastScreen()),
+        );
+        break;
+      case 'route:add_transaction':
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) =>
+                const AddTransactionScreen(initialType: TransactionType.expense),
+          ),
+        );
+        break;
+      case 'route:budgets':
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const BudgetManagementScreen()),
+        );
+        break;
+    }
   }
 
   @override
@@ -146,6 +176,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    NotificationService.instance.setNotificationTapHandler(null);
     WidgetsBinding.instance.removeObserver(this);
     _tourMeasureGeneration++;
     super.dispose();

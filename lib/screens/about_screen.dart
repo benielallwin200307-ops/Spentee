@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -425,7 +426,8 @@ class AboutScreen extends StatelessWidget {
               const SizedBox(height: 12),
 
               // External Web Privacy Policy Link
-              InkWell(
+              if (!kReleaseMode || !AppConfig.isPrivacyPolicyUrlPlaceholder)
+                InkWell(
                 onTap: () => _openExternalPrivacyPolicy(context),
                 borderRadius: BorderRadius.circular(12),
                 child: Padding(

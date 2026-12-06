@@ -2,6 +2,7 @@ import 'dart:math';
 import '../config/app_config.dart';
 import '../models/transaction.dart';
 import '../models/budget.dart';
+import '../models/roast.dart';
 import '../models/savings_goal.dart';
 import '../models/lent_borrowed_record.dart';
 import 'financial_calculator.dart';
@@ -60,6 +61,7 @@ class FinancialEngineResponse {
   final bool isAmbiguous;
   final double? suggestedSavingsAmount;
   final String? suggestedSavingsTitle;
+  final String? generatedRoastId;
 
   const FinancialEngineResponse({
     required this.text,
@@ -71,6 +73,7 @@ class FinancialEngineResponse {
     this.isAmbiguous = false,
     this.suggestedSavingsAmount,
     this.suggestedSavingsTitle,
+    this.generatedRoastId,
   });
 }
 
@@ -1077,6 +1080,8 @@ class FinancialIntelligenceEngine {
     double? availableBalance,
     List<String> recentRoastIds = const [],
     String language = 'English',
+    RoastIntensity roastIntensity = RoastIntensity.savage,
+    String? previousRoastText,
     DateTime? referenceDate,
   }) {
     final now = referenceDate ?? DateTime.now();
@@ -1126,11 +1131,14 @@ class FinancialIntelligenceEngine {
         budgets: budgets,
         savingsGoals: savingsGoals,
         recentRoastIds: recentRoastIds,
+        previousRoastText: previousRoastText,
         language: language,
+        intensity: roastIntensity,
         referenceDate: now,
       );
       return FinancialEngineResponse(
         text: '🔥 **Spentee Roast:**\n\n${roast.text}',
+        generatedRoastId: roast.id.isNotEmpty ? roast.id : null,
         actionButtons: const [
           'Where did most of my money go?',
           'How much did I spend this month?',
@@ -2609,8 +2617,19 @@ class FinancialIntelligenceEngine {
       ..sort((a, b) => b.value.compareTo(a.value));
 
     final minimalCatShares = <String, String>{};
-    for (int i = 0; i < min(3, topCategories.length); i++) {
-      final entry = topCategories[i];
+    final Map<String, double> maskedAmounts = {};
+    for (final entry in topCategories) {
+      final isSensitive = SensitiveSpendingClassifier.isSensitiveCategory(
+        entry.key,
+        transactions: transactions,
+      );
+      final label = isSensitive ? 'Essentials' : entry.key;
+      maskedAmounts[label] = (maskedAmounts[label] ?? 0.0) + entry.value;
+    }
+    final maskedSorted = maskedAmounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    for (int i = 0; i < min(3, maskedSorted.length); i++) {
+      final entry = maskedSorted[i];
       final pct = audit.totalExpense > 0
           ? ((entry.value / audit.totalExpense) * 100).toStringAsFixed(0)
           : '0';
@@ -2623,6 +2642,13 @@ class FinancialIntelligenceEngine {
       referenceDate: now,
     );
 
+    final safeHighestCat = SensitiveSpendingClassifier.isSensitiveCategory(
+      insights.highestCategory,
+      transactions: transactions,
+    )
+        ? 'Essentials'
+        : insights.highestCategory;
+
     return {
       'consent': true,
       'month': _monthName(now.month),
@@ -2631,7 +2657,7 @@ class FinancialIntelligenceEngine {
       'monthly_income_total': audit.totalIncome.toStringAsFixed(0),
       'net_savings': insights.netSavings.toStringAsFixed(0),
       'savings_rate_percent': insights.savingsRate.toStringAsFixed(1),
-      'highest_category': insights.highestCategory,
+      'highest_category': safeHighestCat,
       'data_sufficiency': insights.sufficiencyStatus.name,
       'top_expense_categories_share': minimalCatShares,
       'active_budgets_count': insights.budgets.length,

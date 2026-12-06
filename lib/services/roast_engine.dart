@@ -4,6 +4,8 @@ import '../models/roast.dart';
 import '../models/savings_goal.dart';
 import '../models/transaction.dart';
 import 'financial_calculator.dart';
+import 'notification_history_store.dart';
+import 'notification_insights_engine.dart';
 import 'roast_library.dart';
 import 'sensitive_spending_classifier.dart';
 
@@ -355,6 +357,8 @@ class DynamicRoastEngine {
     String? previousRoastText,
     String? previousRoastId,
     List<String>? recentRoastIds,
+    List<NotificationHistoryEntry> history = const [],
+    NotificationRepetitionPolicy policy = NotificationRepetitionPolicy.standard,
     String language = 'English',
     String currencySymbol = '₹',
     RoastIntensity intensity = RoastIntensity.savage,
@@ -363,6 +367,43 @@ class DynamicRoastEngine {
     if (!hasValidTransactionContext(transactions, referenceDate: referenceDate)) {
       return null;
     }
+    final now = referenceDate ?? DateTime.now();
+    final canonLang = RoastLibrary.normalizeLanguage(language);
+
+    if (history.isNotEmpty) {
+      final candidates = getMatchingRoasts(
+        transactions: transactions,
+        budgets: budgets,
+        savingsGoals: savingsGoals,
+        language: canonLang,
+        currencySymbol: currencySymbol,
+        intensity: intensity,
+        referenceDate: now,
+      );
+      if (candidates.isNotEmpty) {
+        final filtered = candidates.where((r) {
+          if (previousRoastId != null && r.id == previousRoastId) return false;
+          if (previousRoastText != null &&
+              r.text.trim().toLowerCase() ==
+                  previousRoastText.trim().toLowerCase()) {
+            return false;
+          }
+          return true;
+        }).toList();
+        final pool = filtered.isNotEmpty ? filtered : candidates;
+        return NotificationHistoryStore.selectWithCooldown<RoastItem>(
+          candidates: pool,
+          kind: 'roast',
+          history: history,
+          referenceDate: now,
+          idOf: (r) => r.id,
+          themeOf: (r) => (r.situation?.name ?? r.category),
+          observationOf: (r) => '${r.situation?.name ?? r.category}:${r.category}',
+          policy: policy,
+        );
+      }
+    }
+
     return generateRoast(
       transactions: transactions,
       budgets: budgets,
@@ -370,10 +411,10 @@ class DynamicRoastEngine {
       previousRoastText: previousRoastText,
       previousRoastId: previousRoastId,
       recentRoastIds: recentRoastIds,
-      language: language,
+      language: canonLang,
       currencySymbol: currencySymbol,
       intensity: intensity,
-      referenceDate: referenceDate,
+      referenceDate: now,
     );
   }
 
@@ -433,6 +474,37 @@ class DynamicRoastEngine {
     }
 
     return pool.first;
+  }
+
+  static String _localizePeriod(String canonLang, String englishPeriod) {
+    if (canonLang == 'English') return englishPeriod;
+    return switch (englishPeriod) {
+      'today' => switch (canonLang) {
+          'Tamil' => 'innaiku',
+          'Hindi' => 'aaj',
+          'Telugu' => 'eeroju',
+          'Malayalam' => 'innu',
+          'Kannada' => 'ivattu',
+          _ => englishPeriod,
+        },
+      'this week' => switch (canonLang) {
+          'Tamil' => 'indha vaaram',
+          'Hindi' => 'is hafte',
+          'Telugu' => 'ee vaaram',
+          'Malayalam' => 'ee aazhcha',
+          'Kannada' => 'ee vaara',
+          _ => englishPeriod,
+        },
+      'this month' => switch (canonLang) {
+          'Tamil' => 'indha maasam',
+          'Hindi' => 'is mahine',
+          'Telugu' => 'ee nela',
+          'Malayalam' => 'ee maasam',
+          'Kannada' => 'ee tingalu',
+          _ => englishPeriod,
+        },
+      _ => englishPeriod,
+    };
   }
 
   /// Returns all eligible candidate roasts in the chosen language and intensity matching the user's real data.
@@ -565,6 +637,10 @@ class DynamicRoastEngine {
       }
     }
 
+    final String periodToday = _localizePeriod(canonLang, 'today');
+    final String periodWeek = _localizePeriod(canonLang, 'this week');
+    final String periodMonth = _localizePeriod(canonLang, 'this month');
+
     if (roastOverrunBudget != null) {
       final excessPct = max(1, (roastOverrunExcessRatio * 100).round());
       final placeholders = {
@@ -574,7 +650,7 @@ class DynamicRoastEngine {
         'percentage': '${(roastOverrunRatio * 100).round()}%',
         'over_percentage': '$excessPct%',
         'budget_remaining': fmt(0.0),
-        'period': 'this month',
+        'period': periodMonth,
       };
       situationContexts.add(MapEntry(RoastCategory.budgetOverrun, placeholders));
       situationContexts.add(MapEntry(RoastCategory.budgetOverspending, placeholders));
@@ -585,7 +661,7 @@ class DynamicRoastEngine {
         'budget': fmt(roastNearLimitBudget.limitAmount),
         'percentage': '${(roastNearLimitRatio * 100).round()}%',
         'budget_remaining': fmt(roastNearLimitRemaining),
-        'period': 'this month',
+        'period': periodMonth,
       };
       situationContexts.add(MapEntry(RoastCategory.budgetOverrun, placeholders));
       situationContexts.add(MapEntry(RoastCategory.budgetOverspending, placeholders));
@@ -798,13 +874,13 @@ class DynamicRoastEngine {
           safeTopTodayCat,
           todayCatAmt,
           todayRatio,
-          'today',
+          periodToday,
           allowAmountOnly: true,
         );
         if (calc.todayExpense >= 500) {
           situationContexts.add(MapEntry(
             RoastCategory.spendingSpike,
-            {'amount': fmt(calc.todayExpense), 'period': 'today'},
+            {'amount': fmt(calc.todayExpense), 'period': periodToday},
           ));
         }
       }
@@ -824,18 +900,87 @@ class DynamicRoastEngine {
         : (calc.thisWeekExpense > 0
             ? (activeTopAmt / calc.thisWeekExpense).clamp(0.0, 1.0)
             : 0.0);
-    final periodStr = safeTopMonthCat.isNotEmpty ? 'this month' : 'this week';
+    final periodStr = safeTopMonthCat.isNotEmpty ? periodMonth : periodWeek;
     addCategoryContexts(activeTopCat, activeTopAmt, activeTopRatio, periodStr);
 
-    // ── Priority 3: Frequent Small Purchases ────────────────────────────────
+    // ── Priority 3: Frequent Small Purchases & Behavioral Patterns ──────────
+    final patternSnapshot = NotificationInsightsEngine.analyzePatterns(
+      transactions: transactions,
+      budgets: budgets,
+      savingsGoals: savingsGoals,
+      referenceDate: effectiveNow,
+    );
+
     if (calc.smallPurchasesCount >= 3) {
       final placeholders = {
         'count': '${calc.smallPurchasesCount}',
         'amount': fmt(calc.smallPurchasesAmount),
-        'period': 'this month',
+        'period': periodMonth,
       };
       situationContexts.add(MapEntry(RoastCategory.frequentSmallPurchases, placeholders));
       situationContexts.add(MapEntry(RoastCategory.microPurchases, placeholders));
+    }
+
+    if (patternSnapshot.hasImpulseDiscretionary && calc.thisMonthExpense > 0.000001) {
+      situationContexts.add(MapEntry(
+        RoastCategory.impulsePurchases,
+        {
+          'amount': fmt(calc.largestImpulseAmount),
+          'period': periodMonth,
+        },
+      ));
+    }
+
+    if (patternSnapshot.isWeekendSplurge && calc.thisWeekExpense > 0.000001) {
+      situationContexts.add(MapEntry(
+        RoastCategory.weekendSplurge,
+        {
+          'amount': fmt(patternSnapshot.weekendExpense),
+          'period': periodWeek,
+        },
+      ));
+    }
+
+    if (patternSnapshot.isSpendingIncreasing && calc.thisWeekExpense > 0.000001) {
+      situationContexts.add(MapEntry(
+        RoastCategory.spendingSpike,
+        {
+          'amount': fmt(calc.thisWeekExpense),
+          'period': periodWeek,
+        },
+      ));
+    }
+
+    if (patternSnapshot.foodTxCountWeek >= 4) {
+      final weekFood = calc.categorySumsWeek.entries
+          .where((e) => e.key.toLowerCase().contains('food'))
+          .fold<double>(0.0, (s, e) => s + e.value);
+      if (weekFood > 0) {
+        situationContexts.add(MapEntry(
+          RoastCategory.foodDining,
+          {
+            'category': 'food',
+            'amount': fmt(weekFood),
+            'period': periodWeek,
+          },
+        ));
+      }
+    }
+
+    if (patternSnapshot.shoppingTxCountWeek >= 3) {
+      final weekShop = calc.categorySumsWeek.entries
+          .where((e) => e.key.toLowerCase().contains('shop'))
+          .fold<double>(0.0, (s, e) => s + e.value);
+      if (weekShop > 0) {
+        situationContexts.add(MapEntry(
+          RoastCategory.shopping,
+          {
+            'category': 'shopping',
+            'amount': fmt(weekShop),
+            'period': periodWeek,
+          },
+        ));
+      }
     }
 
     // ── Priority 4: Cash Flow, Deficit Spending & Savings Habits ─────────────
@@ -847,7 +992,7 @@ class DynamicRoastEngine {
         {
           'amount': fmt(diff),
           'percentage': '$pct%',
-          'period': 'this week',
+          'period': periodWeek,
         },
       ));
     } else if (calc.prevMonthExpense > 0 && calc.thisMonthExpense < calc.prevMonthExpense) {
@@ -858,14 +1003,14 @@ class DynamicRoastEngine {
         {
           'amount': fmt(diff),
           'percentage': '$pct%',
-          'period': 'this month',
+          'period': periodMonth,
         },
       ));
     }
 
     if (calc.todayExpense == 0.0 && calc.thisMonthExpense > 0) {
       final frugalPlaceholders = <String, String>{
-        'period': 'today',
+        'period': periodToday,
         if (calc.hasBudgets) 'budget_remaining': fmt(calc.totalBudgetRemaining),
       };
       situationContexts.add(MapEntry(
@@ -879,7 +1024,7 @@ class DynamicRoastEngine {
         RoastCategory.withinBudget,
         {
           'budget_remaining': fmt(calc.totalBudgetRemaining),
-          'period': 'this month',
+          'period': periodMonth,
         },
       ));
     }
@@ -888,7 +1033,7 @@ class DynamicRoastEngine {
       situationContexts.add(MapEntry(
         RoastCategory.goalReached,
         {
-          'period': 'this month',
+          'period': periodMonth,
         },
       ));
     }
@@ -902,36 +1047,49 @@ class DynamicRoastEngine {
           {
             'amount': fmt(saved),
             'percentage': '$savingsRate%',
-            'period': 'this month',
+            'period': periodMonth,
           },
         ));
       }
     }
 
-    if (calc.thisMonthExpense > calc.thisMonthIncome && calc.thisMonthIncome > 0) {
+    final bool hasRoastSafeMonthSpend = calc.categorySumsMonth.entries.any(
+      (e) =>
+          e.value > 0.000001 &&
+          SensitiveSpendingClassifier.isRoastSafeCategory(
+            e.key,
+            transactions: transactions,
+          ),
+    );
+
+    if (hasRoastSafeMonthSpend &&
+        calc.thisMonthExpense > calc.thisMonthIncome &&
+        calc.thisMonthIncome > 0) {
       final placeholders = {
         'amount': fmt(calc.thisMonthExpense),
-        'period': 'this month',
+        'period': periodMonth,
       };
       situationContexts.add(MapEntry(RoastCategory.incomeVsExpenses, placeholders));
       situationContexts.add(MapEntry(RoastCategory.deficitSpending, placeholders));
-    } else {
+    } else if (hasRoastSafeMonthSpend) {
       situationContexts.add(MapEntry(
         RoastCategory.savingsHabits,
         {
           'amount': fmt(calc.thisMonthExpense),
-          'period': 'this month',
+          'period': periodMonth,
         },
       ));
     }
 
-    situationContexts.add(MapEntry(
-      RoastCategory.monthlySpendingBehaviour,
-      {
-        'amount': fmt(calc.thisMonthExpense),
-        'period': 'this month',
-      },
-    ));
+    if (hasRoastSafeMonthSpend) {
+      situationContexts.add(MapEntry(
+        RoastCategory.monthlySpendingBehaviour,
+        {
+          'amount': fmt(calc.thisMonthExpense),
+          'period': periodMonth,
+        },
+      ));
+    }
 
     // ── Priority 5: Candidate Assembly ──────────────────────────────────────
     final candidates = <RoastItem>[];
@@ -939,7 +1097,10 @@ class DynamicRoastEngine {
       for (final d in RoastLibrary.allBaseRoasts)
         d.id: d.translations['English'] ?? ''
     };
-    final dailyOrTodayPattern = RegExp(r'\b(today|daily)\b', caseSensitive: false);
+    final dailyOrTodayPattern = RegExp(
+      r'\b(today|daily|innaiku|aaj|eeroju|innu|ivattu)\b',
+      caseSensitive: false,
+    );
 
     bool isSafeForCurrentSpendState(RoastItem item) {
       if (hasTodaySpend) return true;

@@ -785,6 +785,86 @@ class RoastLibrary {
                   "Nimma kharchinalli {percentage} ({amount}) {category} ge hogide. Clear top choice! 👑📊",
             },
           ),
+          (
+            id: 'tpl_f_micro',
+            category: 'Small Purchases',
+            situation: RoastCategory.frequentSmallPurchases,
+            emoji: '🪙',
+            texts: {
+              'English':
+                  "{count} tiny purchases teamed up for {amount} {period}! Those little taps really stick together. 🪙✨",
+              'Tamil':
+                  "{count} chinna selavugal sernthu {period} {amount} aagiduchu! Chinna thuli peruvellam pola! 🪙✨",
+              'Hindi':
+                  "{count} chhote-chhote kharche milkar {period} {amount} ban gaye! Boond-boond se sach mein sagar banta hai. 🪙✨",
+              'Telugu':
+                  "{count} chinna kharchulu kalisi {period} {amount} ayyayi! Chinnave kani team ga vachayi! 🪙✨",
+              'Malayalam':
+                  "{count} cheriya chelavukal chernnu {period} {amount} aayi! Cheriya thullikal koodi! 🪙✨",
+              'Kannada':
+                  "{count} sanna kharchugalu seri {period} {amount} aaytu! Hani hani seri halla! 🪙✨",
+            },
+          ),
+          (
+            id: 'tpl_f_impulse',
+            category: 'Big Buy',
+            situation: RoastCategory.impulsePurchases,
+            emoji: '🎁',
+            texts: {
+              'English':
+                  "A {amount} treat stood out {period}! Hope that big buy brings plenty of smiles. 🎁✨",
+              'Tamil':
+                  "{period} oru {amount} big treat eduthirukkinga! Nalla joy tharum nu nambuvom! 🎁✨",
+              'Hindi':
+                  "{period} ek {amount} ki badi kharid nazar aayi! Umeed hai isne aapko khoob khushi di hogi. 🎁✨",
+              'Telugu':
+                  "{period} oka {amount} pedda purchase kanipinchindi! Adi manchi anandam ichindani aashisthunnam. 🎁✨",
+              'Malayalam':
+                  "{period} {amount}-nte oru valiya treat undayirunnu! Nalla santhosham thannu ennu karuthunnu. 🎁✨",
+              'Kannada':
+                  "{period} ondu {amount} dodda kharidi kaniside! Adarinda olle khushi sikiratte. 🎁✨",
+            },
+          ),
+          (
+            id: 'tpl_f_weekend',
+            category: 'Weekend Mood',
+            situation: RoastCategory.weekendSplurge,
+            emoji: '🎉',
+            texts: {
+              'English':
+                  "Your weekend claimed {amount} of your week! Clearly Saturday and Sunday had fun plans. 🎉☀️",
+              'Tamil':
+                  "Indha vaaram weekend mattum {amount} eduthukichu! Saturday Sunday semma plan pola! 🎉☀️",
+              'Hindi':
+                  "Is hafte ka {amount} weekend par kharch hua! Lagta hai Saturday-Sunday ke plans mast the. 🎉☀️",
+              'Telugu':
+                  "Ee vaaram {amount} weekend lone ayyindi! Saturday Sunday plans super ga unnai. 🎉☀️",
+              'Malayalam':
+                  "Ee aazhcha {amount} weekend-il chelavayi! Saturday Sunday nalla plans aayirunnu. 🎉☀️",
+              'Kannada':
+                  "Ee vaara {amount} weekend nalli kharchagide! Saturday Sunday plans mast aagittu. 🎉☀️",
+            },
+          ),
+          (
+            id: 'tpl_f_improved',
+            category: 'Discipline',
+            situation: RoastCategory.spendingImproved,
+            emoji: '🌟',
+            texts: {
+              'English':
+                  "Look at you behaving financially! Spending dropped {percentage} ({amount}) {period}. 🌟💚",
+              'Tamil':
+                  "Finance-la semma discipline! Selavu {period} {percentage} ({amount}) kuraingirukku. 🌟💚",
+              'Hindi':
+                  "Kya baat hai! Aapka kharch {period} {percentage} ({amount}) kam hua hai. 🌟💚",
+              'Telugu':
+                  "Super discipline! Mee kharchu {period} {percentage} ({amount}) thaggindi. 🌟💚",
+              'Malayalam':
+                  "Adipoli discipline! Chelavu {period} {percentage} ({amount}) kuranju. 🌟💚",
+              'Kannada':
+                  "Super discipline! Kharchu {period} {percentage} ({amount}) kadime aagide. 🌟💚",
+            },
+          ),
         ],
       RoastIntensity.brutal => const [
           (
@@ -867,6 +947,86 @@ class RoastLibrary {
                   "Kharchinalli {percentage} ({amount}) {category} nungibittide. Hana black hole ge hogide! 🕳️🌪️",
             },
           ),
+          (
+            id: 'tpl_b_micro',
+            category: 'Small Purchases',
+            situation: RoastCategory.frequentSmallPurchases,
+            emoji: '🪙',
+            texts: {
+              'English':
+                  "Those {count} tiny purchases formed a team ({amount} {period}) and annihilated your calm budget together! 🪙💥",
+              'Tamil':
+                  "Antha {count} chinna selavugalum team sernthu ({amount} {period}) unga budget-ah clean sweep panniduchu! 🪙💥",
+              'Hindi':
+                  "Un {count} chhote kharchon ne team banayi ({amount} {period}) aur milkar aapke budget ko dher kar diya! 🪙💥",
+              'Telugu':
+                  "Aa {count} chinna kharchulu team ga kalisi ({amount} {period}) mee budget ni knock out chesayi! 🪙💥",
+              'Malayalam':
+                  "Aa {count} cheriya chelavukal team chernnu ({amount} {period}) budget-ne thakartthu! 🪙💥",
+              'Kannada':
+                  "Aa {count} chikka kharchugalu team maadi ({amount} {period}) nimma budget na mugisibittavu! 🪙💥",
+            },
+          ),
+          (
+            id: 'tpl_b_impulse',
+            category: 'Impulse Alert',
+            situation: RoastCategory.impulsePurchases,
+            emoji: '🧨',
+            texts: {
+              'English':
+                  "One single {amount} impulse strike {period}! Even your bank app blinked twice in shock! 🧨💳",
+              'Tamil':
+                  "{period} orey {amount} impulse strike! Bank app kooda shock aagi freeze aayirukkum! 🧨💳",
+              'Hindi':
+                  "{period} ek hi {amount} ka impulse jhatka! Aapka bank app bhi shock se do baar blink hua hoga! 🧨💳",
+              'Telugu':
+                  "{period} okate {amount} impulse hit! Mee bank app kooda shock lo blink ayyi untundi! 🧨💳",
+              'Malayalam':
+                  "{period} otta {amount} impulse hit! Bank app polum njettiyundaakum! 🧨💳",
+              'Kannada':
+                  "{period} onde {amount} impulse strike! Bank app kooda shock aagirutte! 🧨💳",
+            },
+          ),
+          (
+            id: 'tpl_b_weekend',
+            category: 'Weekend Splurge',
+            situation: RoastCategory.weekendSplurge,
+            emoji: '🎢',
+            texts: {
+              'English':
+                  "{amount} vanished over the weekend! Two days off somehow cost like a mini vacation! 🎢💸",
+              'Tamil':
+                  "Weekend-laye {amount} kaanom! 2 naal leave mini-vacation budget-ah thookiduchu! 🎢💸",
+              'Hindi':
+                  "Weekend mein hi {amount} gayab! Do din ki chhutti ne mini vacation jitna kharch kara diya! 🎢💸",
+              'Telugu':
+                  "Weekend lone {amount} mayam! 2 rojula leave mini vacation la kharchu ayyindi! 🎢💸",
+              'Malayalam':
+                  "Weekend-il thanne {amount} poyi! 2 divasam mini vacation budget edukkunnu! 🎢💸",
+              'Kannada':
+                  "Weekend nalle {amount} kharchaytu! 2 dina raje mini vacation cost aagoytu! 🎢💸",
+            },
+          ),
+          (
+            id: 'tpl_b_improved',
+            category: 'Shocking Restraint',
+            situation: RoastCategory.spendingImproved,
+            emoji: '🫡',
+            texts: {
+              'English':
+                  "Spending dropped {percentage} ({amount}) {period}?! Who are you and what did you do with the spender?! 🫡📉",
+              'Tamil':
+                  "Selavu {period} {percentage} ({amount}) kuraingiducha?! Neenga appadiye maariyirukkinga pola! 🫡📉",
+              'Hindi':
+                  "Kharch {period} {percentage} ({amount}) gir gaya?! Yeh kaun sa naya disciplined avatar hai?! 🫡📉",
+              'Telugu':
+                  "Kharchu {period} {percentage} ({amount}) thaggindaa?! Ee kotha avataram evaru?! 🫡📉",
+              'Malayalam':
+                  "Chelavu {period} {percentage} ({amount}) kuranjoo?! Ithu aaraanu ee disciplined aal?! 🫡📉",
+              'Kannada':
+                  "Kharchu {period} {percentage} ({amount}) kadime aagidya?! Yaaru ee hosa disciplined manushya?! 🫡📉",
+            },
+          ),
         ],
       RoastIntensity.savage => const [
           (
@@ -947,6 +1107,86 @@ class RoastLibrary {
                   "Ningale panathil {percentage} ({amount}) {category} kondupoyi. Company ningal thanne nadathunnu! 👑💸",
               'Kannada':
                   "Nimma hanadalli {percentage} ({amount}) {category} tegedukondide. Avara company neeve nadasthidira! 👑💸",
+            },
+          ),
+          (
+            id: 'tpl_s_micro',
+            category: 'Small Purchases',
+            situation: RoastCategory.frequentSmallPurchases,
+            emoji: '🪙',
+            texts: {
+              'English':
+                  "Those {count} little purchases formed a team ({amount} {period}) and quietly defeated your budget together! 🪙😅",
+              'Tamil':
+                  "Antha {count} chinna selavugalum onna sernthu ({amount} {period}) unga budget-ah clean-ah thookiduchu! 🪙😅",
+              'Hindi':
+                  "Un {count} chhote kharchon ne team banakar ({amount} {period}) chupchap aapke budget ko hara diya! 🪙😅",
+              'Telugu':
+                  "Aa {count} chinna kharchulu team ayyi ({amount} {period}) mee budget ni calm ga gelichayi! 🪙😅",
+              'Malayalam':
+                  "Aa {count} cheriya chelavukal orumichu ninnu ({amount} {period}) budget-ne tholpichu! 🪙😅",
+              'Kannada':
+                  "Aa {count} sanna kharchugalu team maadi ({amount} {period}) nimma budget na solisibittavu! 🪙😅",
+            },
+          ),
+          (
+            id: 'tpl_s_impulse',
+            category: 'Impulse Splurge',
+            situation: RoastCategory.impulsePurchases,
+            emoji: '⚡',
+            texts: {
+              'English':
+                  "That {amount} spontaneous buy {period} didn’t even wait for a second thought, did it? ⚡💳",
+              'Tamil':
+                  "{period} antha {amount} impulse purchase second thought-kooda wait pannala pola! ⚡💳",
+              'Hindi':
+                  "{period} us {amount} ke impulse kharch ne dobara sochne ka mauka hi nahi diya, hai na? ⚡💳",
+              'Telugu':
+                  "{period} aa {amount} spontaneous purchase second thought ki kooda time ivvaledu kada! ⚡💳",
+              'Malayalam':
+                  "{period} aa {amount} impulse vaangal randamathe chinthaykku polum kaathirunnilla! ⚡💳",
+              'Kannada':
+                  "{period} aa {amount} impulse kharidi eradaneya yochanege time kooda kodlilla alva! ⚡💳",
+            },
+          ),
+          (
+            id: 'tpl_s_weekend',
+            category: 'Weekend Splurge',
+            situation: RoastCategory.weekendSplurge,
+            emoji: '🎡',
+            texts: {
+              'English':
+                  "Weekend fun took {amount} of your week. Monday you works hard so Saturday you can celebrate! 🎡💸",
+              'Tamil':
+                  "Weekend mattum {amount} eduthukichu! Monday hard work, Saturday full celebration pola! 🎡💸",
+              'Hindi':
+                  "Weekend ne {amount} uda diye. Monday mehnat karta hai aur Saturday party manata hai! 🎡💸",
+              'Telugu':
+                  "Weekend lone {amount} ayyindi! Monday kashtapadithe Saturday celebrate chesthunnara! 🎡💸",
+              'Malayalam':
+                  "Weekend-il thanne {amount} chelavayi! Monday pani, Saturday full aaghosham! 🎡💸",
+              'Kannada':
+                  "Weekend nalle {amount} mugitu! Monday kelasa, Saturday celebration alva! 🎡💸",
+            },
+          ),
+          (
+            id: 'tpl_s_improved',
+            category: 'Financial Glow-Up',
+            situation: RoastCategory.spendingImproved,
+            emoji: '😎',
+            texts: {
+              'English':
+                  "Look at you behaving financially! Down {percentage} ({amount}) {period}—we might run out of roast material! 😎📉",
+              'Tamil':
+                  "Finance-la semma behavior! {period} {percentage} ({amount}) kuraingirukku—roast panna matter kuraidhu! 😎📉",
+              'Hindi':
+                  "Wah, kya discipline hai! {period} {percentage} ({amount}) kam kharch—roast karne ka mauka hi nahi mil raha! 😎📉",
+              'Telugu':
+                  "Super control! {period} {percentage} ({amount}) thaggindi—roast cheyataniki matter dorakatledu! 😎📉",
+              'Malayalam':
+                  "Kollaam! {period} {percentage} ({amount}) chelavu kuranju—roast cheyyaan vishayam kittunnilla! 😎📉",
+              'Kannada':
+                  "Super control! {period} {percentage} ({amount}) kadime aagide—roast madakke matter sigtilla! 😎📉",
             },
           ),
         ],

@@ -366,11 +366,19 @@ function createChatHandler({
 
         if (apiResponse.ok) {
           const data = await apiResponse.json();
+          const parts = data?.candidates?.[0]?.content?.parts;
+          const extracted = Array.isArray(parts)
+            ? parts
+                .filter((p) => p && typeof p.text === 'string')
+                .map((p) => p.text)
+                .join('')
+                .trim()
+            : '';
           const reply =
-            data?.candidates?.[0]?.content?.parts?.[0]?.text ||
+            extracted ||
             'I processed your query, but could not produce a response at this time.';
           return res.status(200).json({
-            reply: reply.trim(),
+            reply,
             model: activeModel,
             status: 'ok',
           });

@@ -22,6 +22,10 @@ class AiChatService {
   @visibleForTesting
   Future<String?> Function()? testIdTokenProvider;
 
+  /// Optional test hook supporting force-refresh verification on 401 responses.
+  @visibleForTesting
+  Future<String?> Function({bool forceRefresh})? testIdTokenRefreshProvider;
+
   /// Optional test hook for overriding local chat history directory.
   @visibleForTesting
   Directory? testStorageDirOverride;
@@ -135,10 +139,16 @@ class AiChatService {
       final response =
           await request.close().timeout(const Duration(seconds: 5));
       if (response.statusCode == 200) {
-        final body = await response.transform(utf8.decoder).join();
-        final data = jsonDecode(body) as Map<String, dynamic>;
-        data['isOnline'] = true;
-        return data;
+        final body = await response
+            .transform(utf8.decoder)
+            .join()
+            .timeout(const Duration(seconds: 5));
+        final decoded = body.isNotEmpty ? jsonDecode(body) : {};
+        if (decoded is Map<String, dynamic>) {
+          final data = Map<String, dynamic>.from(decoded);
+          data['isOnline'] = true;
+          return data;
+        }
       }
       return {
         'status': 'error',
@@ -155,7 +165,11 @@ class AiChatService {
     }
   }
 
-  Future<_TokenResolution> _resolveAuthToken() async {
+  Future<_TokenResolution> _resolveAuthToken({bool forceRefresh = false}) async {
+    if (testIdTokenRefreshProvider != null) {
+      final token = await testIdTokenRefreshProvider!(forceRefresh: forceRefresh);
+      return _TokenResolution(token: token, authEnforced: true);
+    }
     if (testIdTokenProvider != null) {
       final token = await testIdTokenProvider!();
       return _TokenResolution(token: token, authEnforced: true);
@@ -166,7 +180,7 @@ class AiChatService {
         if (user == null) {
           return const _TokenResolution(token: null, authEnforced: true);
         }
-        final token = await user.getIdToken();
+        final token = await user.getIdToken(forceRefresh);
         return _TokenResolution(token: token, authEnforced: true);
       }
     } catch (_) {
@@ -208,12 +222,27 @@ class AiChatService {
     double? availableBalance,
     List<String> recentRoastIds = const [],
     String language = 'English',
+    RoastIntensity roastIntensity = RoastIntensity.savage,
+    void Function(String roastId)? onRoastGenerated,
+    DateTime? referenceDate,
     required bool userConsentedToDataAnalysis,
     required String userMascot,
     List<ChatMessage> conversationHistory = const [],
     String? backendUrlOverride,
   }) async {
-    final now = DateTime.now();
+    final now = referenceDate ?? DateTime.now();
+
+    // Extract most recent roast response text so follow-up roast requests do not repeat back-to-back.
+    String? previousRoastText;
+    const roastPrefix = '🔥 **Spentee Roast:**';
+    for (int i = conversationHistory.length - 1; i >= 0; i--) {
+      final msg = conversationHistory[i];
+      if (!msg.isUser && msg.text.startsWith(roastPrefix)) {
+        previousRoastText =
+            msg.text.substring(roastPrefix.length).trim();
+        break;
+      }
+    }
 
     // ─────────────────────────────────────────────────────────────────────────
     // Phase 1: Local Deterministic Financial Engine
@@ -227,10 +256,17 @@ class AiChatService {
       availableBalance: availableBalance,
       recentRoastIds: recentRoastIds,
       language: language,
+      roastIntensity: roastIntensity,
+      previousRoastText: previousRoastText,
+      referenceDate: now,
       userConsented: userConsentedToDataAnalysis,
     );
 
     if (engineResult != null) {
+      if (engineResult.generatedRoastId != null &&
+          engineResult.generatedRoastId!.isNotEmpty) {
+        onRoastGenerated?.call(engineResult.generatedRoastId!);
+      }
       return ChatMessage(
         id: 'ai_${now.millisecondsSinceEpoch}',
         isUser: false,
@@ -352,38 +388,91 @@ class AiChatService {
     try {
       client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
       final requestUri = _buildChatEndpointUri(backendUrl);
-      final request = await client.postUrl(requestUri);
-      request.headers.contentType = ContentType.json;
-      if (tokenResolution.token != null && tokenResolution.token!.isNotEmpty) {
-        request.headers.set(
-          HttpHeaders.authorizationHeader,
-          'Bearer ${tokenResolution.token}',
-        );
+
+      Future<(int statusCode, String body)> sendRequest(String? token) async {
+        final request = await client!.postUrl(requestUri);
+        request.headers.contentType = ContentType.json;
+        if (token != null && token.isNotEmpty) {
+          request.headers.set(
+            HttpHeaders.authorizationHeader,
+            'Bearer $token',
+          );
+        }
+        request.write(bodyData);
+        final response =
+            await request.close().timeout(const Duration(seconds: 25));
+        final responseBody = await response
+            .transform(utf8.decoder)
+            .join()
+            .timeout(const Duration(seconds: 25));
+        return (response.statusCode, responseBody);
       }
-      request.write(bodyData);
-      final response =
-          await request.close().timeout(const Duration(seconds: 25));
 
-      final responseBody = await response.transform(utf8.decoder).join();
-      final Map<String, dynamic> jsonResponse =
-          responseBody.isNotEmpty ? jsonDecode(responseBody) : {};
+      var activeToken = tokenResolution.token;
+      var (statusCode, responseBody) = await sendRequest(activeToken);
 
-      if (response.statusCode == 200 && jsonResponse.containsKey('reply')) {
-        final replyText = jsonResponse['reply'] as String;
+      // Silently force-refresh expired ID tokens once on 401 before failing.
+      if (statusCode == 401 && tokenResolution.authEnforced) {
+        final refreshed = await _resolveAuthToken(forceRefresh: true);
+        if (refreshed.token != null &&
+            refreshed.token!.isNotEmpty &&
+            refreshed.token != activeToken) {
+          activeToken = refreshed.token;
+          (statusCode, responseBody) = await sendRequest(activeToken);
+        }
+      }
+
+      Map<String, dynamic> jsonResponse = {};
+      bool validJsonObject = false;
+      if (responseBody.trim().isNotEmpty) {
+        try {
+          final decoded = jsonDecode(responseBody);
+          if (decoded is Map<String, dynamic>) {
+            jsonResponse = decoded;
+            validJsonObject = true;
+          } else if (decoded is Map) {
+            jsonResponse = Map<String, dynamic>.from(decoded);
+            validJsonObject = true;
+          }
+        } catch (_) {
+          validJsonObject = false;
+        }
+      } else {
+        validJsonObject = true;
+      }
+
+      if (statusCode == 200) {
+        final rawReply = validJsonObject ? jsonResponse['reply'] : null;
+        if (rawReply is String && rawReply.trim().isNotEmpty) {
+          return ChatMessage(
+            id: 'ai_${now.millisecondsSinceEpoch}',
+            isUser: false,
+            timestamp: now,
+            text: rawReply.trim(),
+            actionButtons: const [
+              'How can I save ₹800 this month?',
+              'Where did most of my money go?',
+              'How much budget do I have left?',
+            ],
+          );
+        }
         return ChatMessage(
           id: 'ai_${now.millisecondsSinceEpoch}',
           isUser: false,
           timestamp: now,
-          text: replyText,
+          isError: true,
+          text:
+              '⚠️ **Unexpected AI Response**\n\n'
+              'The AI service returned an empty or invalid response. Please tap **Retry Connection** or ask about your local spending.',
           actionButtons: const [
-            'How can I save ₹800 this month?',
+            'Retry Connection',
+            'How much did I spend today?',
             'Where did most of my money go?',
-            'How much budget do I have left?',
           ],
         );
       }
 
-      if (response.statusCode == 401 || response.statusCode == 403) {
+      if (statusCode == 401 || statusCode == 403) {
         return ChatMessage(
           id: 'ai_${now.millisecondsSinceEpoch}',
           isUser: false,
@@ -401,7 +490,7 @@ class AiChatService {
       }
 
       // Backend running but unconfigured (503)
-      if (response.statusCode == 503 ||
+      if (statusCode == 503 ||
           jsonResponse['error'] == 'Backend Unconfigured' ||
           jsonResponse['error'] == 'Service Unavailable') {
         return ChatMessage(
@@ -423,7 +512,7 @@ class AiChatService {
       }
 
       // Rate limit (429)
-      if (response.statusCode == 429) {
+      if (statusCode == 429) {
         return ChatMessage(
           id: 'ai_${now.millisecondsSinceEpoch}',
           isUser: false,
@@ -441,7 +530,7 @@ class AiChatService {
       }
 
       // Upstream Gateway Timeout (504)
-      if (response.statusCode == 504 ||
+      if (statusCode == 504 ||
           jsonResponse['error'] == 'Gateway Timeout') {
         return ChatMessage(
           id: 'ai_${now.millisecondsSinceEpoch}',

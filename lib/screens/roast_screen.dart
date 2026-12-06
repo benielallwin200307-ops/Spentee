@@ -99,7 +99,13 @@ class _RoastScreenState extends State<RoastScreen> {
       weekdayLabel = 'Mon - Thu Average';
       weekdayVal = '₹${weekdayAvg.toStringAsFixed(0)} / day';
 
-      if (weekendAvg > weekdayAvg && weekdayAvg > 0) {
+      if (weekendAvg > 0 && weekdayAvg == 0) {
+        insightText =
+            'Your recorded spending this month has been on weekends (Fri - Sun).';
+      } else if (weekdayAvg > 0 && weekendAvg == 0) {
+        insightText =
+            'Your recorded spending this month has been on weekdays (Mon - Thu).';
+      } else if (weekendAvg > weekdayAvg && weekdayAvg > 0) {
         final pct = (((weekendAvg - weekdayAvg) / weekdayAvg) * 100).round();
         insightText = 'Your weekend spending is $pct% higher than weekdays.';
       } else if (weekdayAvg > weekendAvg && weekendAvg > 0) {
