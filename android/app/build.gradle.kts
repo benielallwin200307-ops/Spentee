@@ -24,7 +24,10 @@ fun resolveReleaseAdmobAppId(): String {
 
 fun validateProductionAdmobAppId(candidate: String): String {
     val trimmed = candidate.trim()
-    if (trimmed.isEmpty() || trimmed == "YOUR_PRODUCTION_ADMOB_APP_ID") {
+    if (trimmed.isEmpty() ||
+        trimmed == "YOUR_PRODUCTION_ADMOB_APP_ID" ||
+        trimmed.startsWith("YOUR_PRODUCTION_")
+    ) {
         throw GradleException(
             "Missing production AdMob App ID for release build. Pass " +
                 "-PADMOB_RELEASE_APP_ID=ca-app-pub-XXXXXXXXXXXXXXXX~YYYYYYYYYY " +
@@ -92,7 +95,8 @@ android {
             val hasValidReleaseAppId =
                 admobAppIdPattern.matches(candidateReleaseAppId) &&
                 !candidateReleaseAppId.contains("3940256099942544") &&
-                candidateReleaseAppId != "YOUR_PRODUCTION_ADMOB_APP_ID"
+                candidateReleaseAppId != "YOUR_PRODUCTION_ADMOB_APP_ID" &&
+                !candidateReleaseAppId.startsWith("YOUR_PRODUCTION_")
             manifestPlaceholders["ADMOB_APP_ID"] =
                 if (hasValidReleaseAppId) candidateReleaseAppId else ""
             isMinifyEnabled = true

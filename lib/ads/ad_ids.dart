@@ -3,9 +3,9 @@ import 'package:flutter/foundation.dart';
 /// AdMob IDs and build-mode configuration for Spentee.
 ///
 /// Debug/profile builds strictly use Google's official test App ID and banner
-/// unit IDs. Release builds read production IDs provided via `--dart-define`
-/// (and fall back to explicit non-loadable placeholders so test IDs can never
-/// leak into Play Store releases).
+/// unit IDs. Release builds use Spentee's verified production AdMob IDs (and
+/// still support `--dart-define` overrides while rejecting missing, test,
+/// placeholder, or malformed IDs).
 class AdIds {
   AdIds._();
 
@@ -13,7 +13,16 @@ class AdIds {
   static const String testAppId = 'ca-app-pub-3940256099942544~3347511713';
   static const String testBannerUnitId = 'ca-app-pub-3940256099942544/6300978111';
 
-  /// Explicit release placeholders (supply real AdMob Console IDs at release build time).
+  /// Verified Spentee production AdMob IDs (overrideable via `--dart-define`).
+  static const String productionAppId = 'ca-app-pub-9526005860341067~7604632541';
+  static const String productionBannerHome =
+      'ca-app-pub-9526005860341067/7221489161';
+  static const String productionBannerInsights =
+      'ca-app-pub-9526005860341067/2678797822';
+  static const String productionBannerChat =
+      'ca-app-pub-9526005860341067/9052634485';
+
+  /// Explicit placeholder constants retained for negative validation tests.
   static const String productionAppIdPlaceholder = 'YOUR_PRODUCTION_ADMOB_APP_ID';
   static const String productionBannerHomePlaceholder =
       'YOUR_PRODUCTION_BANNER_HOME_AD_UNIT_ID';
@@ -24,19 +33,19 @@ class AdIds {
 
   static const String _prodAppId = String.fromEnvironment(
     'ADMOB_PROD_APP_ID',
-    defaultValue: productionAppIdPlaceholder,
+    defaultValue: productionAppId,
   );
   static const String _prodBannerHome = String.fromEnvironment(
     'ADMOB_BANNER_HOME',
-    defaultValue: productionBannerHomePlaceholder,
+    defaultValue: productionBannerHome,
   );
   static const String _prodBannerInsights = String.fromEnvironment(
     'ADMOB_BANNER_INSIGHTS',
-    defaultValue: productionBannerInsightsPlaceholder,
+    defaultValue: productionBannerInsights,
   );
   static const String _prodBannerChat = String.fromEnvironment(
     'ADMOB_BANNER_CHAT',
-    defaultValue: productionBannerChatPlaceholder,
+    defaultValue: productionBannerChat,
   );
 
   /// True in release builds unless overridden for testing.

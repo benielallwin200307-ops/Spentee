@@ -9,9 +9,15 @@ class AppConfig {
   /// Application Tagline.
   static const String appTagline = 'Your AI Money Companion';
 
-  /// Preferred transactional email sender name and address (requires external DNS/SMTP verification).
-  static const String emailSenderName = 'Spentee';
-  static const String emailSenderAddress = 'no-reply@spentee.com';
+  /// Transactional email sender identity (configurable at build time; requires DNS/SMTP setup).
+  static const String emailSenderName = String.fromEnvironment(
+    'SPENTEE_EMAIL_SENDER_NAME',
+    defaultValue: 'Spentee Support',
+  );
+  static const String emailSenderAddress = String.fromEnvironment(
+    'SPENTEE_EMAIL_SENDER_ADDRESS',
+    defaultValue: 'support@spentee.com',
+  );
 
   /// Official support email address (mailbox/MX setup must be verified externally before Play release).
   static const String supportEmail = 'support@spentee.com';
@@ -31,17 +37,17 @@ class AppConfig {
       'Spentee AI provides general financial information and spending insights for educational purposes only, not certified financial, investment, or tax advice.';
 
   /// Dynamic version string configurable at compile-time via --dart-define=APP_VERSION=...
-  /// Defaults to canonical pubspec version 1.0.1.
+  /// Defaults to canonical pubspec version 1.0.2.
   static String version = const String.fromEnvironment(
     'APP_VERSION',
-    defaultValue: '1.0.1',
+    defaultValue: '1.0.2',
   );
 
   /// Dynamic build number configurable at compile-time via --dart-define=APP_BUILD_NUMBER=...
-  /// Defaults to 10 (matching pubspec.yaml version 1.0.1+10).
+  /// Defaults to 11 (matching pubspec.yaml version 1.0.2+11).
   static String buildNumber = const String.fromEnvironment(
     'APP_BUILD_NUMBER',
-    defaultValue: '10',
+    defaultValue: '11',
   );
 
   /// Storage architecture.

@@ -9,10 +9,10 @@ void main() {
   group('Step 4 QA: Play Store Release Configuration & Hardening', () {
     test('AppConfig matches pubspec identity and Play Store placeholders are explicitly flagged', () {
       final pubspec = File('pubspec.yaml').readAsStringSync();
-      expect(pubspec, contains('version: 1.0.1+10'));
+      expect(pubspec, contains('version: 1.0.2+11'));
       expect(AppConfig.appName, 'Spentee');
-      expect(AppConfig.version, '1.0.1');
-      expect(AppConfig.buildNumber, '10');
+      expect(AppConfig.version, '1.0.2');
+      expect(AppConfig.buildNumber, '11');
       expect(
         pubspec.contains('Spentee Neon Swoosh Logo'),
         isFalse,
@@ -82,6 +82,17 @@ void main() {
       expect(gitignore, contains('**/key.properties'));
       expect(gitignore, contains('**/*.jks'));
       expect(gitignore, contains('*GEMINI*'));
+    });
+
+    test('docs/privacy-policy.html is finalized cleanly for spentee.com/privacy-policy', () {
+      final policy = File('docs/privacy-policy.html').readAsStringSync();
+      expect(policy, contains('https://spentee.com/privacy-policy'));
+      expect(policy, contains('support@spentee.com'));
+      expect(policy, contains('User Messaging Platform (UMP)'));
+      expect(policy, contains('AI Roast'));
+      expect(policy, contains('Essentials'));
+      expect(policy, contains('Delete Account'));
+      expect(policy.contains('Hosting &amp; Support Verification Notice'), isFalse);
     });
   });
 }

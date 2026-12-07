@@ -17,6 +17,15 @@ const authEmailApiKey = defineSecret('AUTH_EMAIL_API_KEY');
 const geminiModelParam = defineString('GEMINI_MODEL', {
   default: 'gemini-3.8-flash',
 });
+const authEmailSenderNameParam = defineString('AUTH_EMAIL_SENDER_NAME', {
+  default: 'Spentee Support',
+});
+const authEmailSenderAddressParam = defineString('AUTH_EMAIL_SENDER_EMAIL', {
+  default: 'support@spentee.com',
+});
+const authEmailReplyToParam = defineString('AUTH_EMAIL_REPLY_TO', {
+  default: 'support@spentee.com',
+});
 
 exports.spenteeAiChat = onRequest(
   {
@@ -50,6 +59,11 @@ exports.spenteeAuthEmail = onRequest(
       getAuth().generateEmailVerificationLink(email),
     generateResetLink: (email) => getAuth().generatePasswordResetLink(email),
     getApiKey: () => authEmailApiKey.value(),
+    getSenderConfig: () => ({
+      senderName: authEmailSenderNameParam.value(),
+      senderEmail: authEmailSenderAddressParam.value(),
+      replyTo: authEmailReplyToParam.value(),
+    }),
     logger,
   })
 );

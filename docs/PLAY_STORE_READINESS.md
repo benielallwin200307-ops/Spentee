@@ -22,7 +22,9 @@ This document summarizes the implemented security/privacy controls and the exter
 
 ## 3. External Actions Required Before Play Store Release
 1. **Verify `support@spentee.com` Mailbox & DNS**: Provision active inbox forwarding/hosting and SPF/DKIM before publishing Play Store listing.
-2. **Host Privacy Policy on Live HTTPS Domain**: Host `docs/privacy-policy.html` publicly, then build release bundles with `--dart-define=SPENTEE_PRIVACY_POLICY_URL=https://<your-live-domain>/privacy-policy`.
+2. **Netlify Website (`spentee.com`) Hosting Status & Static Privacy Policy Deploy**:
+   - **Verified Live:** `https://spentee.com/app-ads.txt` is already live on Netlify (`HTTP 200 OK`, `text/plain`, serving `google.com, pub-9526005860341067, DIRECT, f08c47fec0942fa0`).
+   - **Pending Action:** `https://spentee.com/privacy-policy` currently returns Netlify's React/Vite SPA `index.html` fallback (`/* /index.html 200`). Copy `docs/privacy-policy.html` into the separate `spentee.com` Netlify website project as `public/privacy-policy/index.html` (or `public/privacy-policy.html` with `/privacy-policy /privacy-policy.html 200!` before `/* /index.html 200` in `public/_redirects`), deploy that site, verify `https://spentee.com/privacy-policy` returns the static policy HTML, and then build Android release bundles with `--dart-define=SPENTEE_PRIVACY_POLICY_URL=https://spentee.com/privacy-policy`.
 3. **Firebase Blaze Plan, API Enablement & Deploy (Requires Approval)**:
    - Upgrade project `spentee-41ec7` to Blaze billing if not already enabled.
    - Enable Cloud Functions, Cloud Build, Artifact Registry, and Secret Manager APIs (`cloudfunctions.googleapis.com` currently returns `403 SERVICE_DISABLED`).

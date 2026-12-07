@@ -21,8 +21,8 @@ void main() {
     });
 
     test('AppConfig sender branding defaults and expired/invalid link error mapping', () {
-      expect(AppConfig.emailSenderName, 'Spentee');
-      expect(AppConfig.emailSenderAddress, 'no-reply@spentee.com');
+      expect(AppConfig.emailSenderName, 'Spentee Support');
+      expect(AppConfig.emailSenderAddress, 'support@spentee.com');
       expect(AppConfig.supportEmail, 'support@spentee.com');
 
       expect(

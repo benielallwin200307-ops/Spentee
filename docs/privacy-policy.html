@@ -4,52 +4,151 @@
   <meta charset="UTF-8">
   <title>Spentee Privacy Policy</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Official Privacy Policy for Spentee, a local-first personal finance tracker, budgeting companion, and AI money assistant.">
+  <link rel="canonical" href="https://spentee.com/privacy-policy">
   <style>
-    body { font-family: system-ui, sans-serif; line-height: 1.6; max-width: 800px; margin: auto; padding: 1.5rem; color: #222; }
-    h1, h2 { color: #1a202c; }
-    a { color: #2b6cb0; }
-    .notice { background: #fffbea; border-left: 4px solid #d69e2e; padding: 0.75rem 1rem; margin: 1rem 0; }
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --surface: #f7fafc;
+      --border: #e2e8f0;
+      --text: #1a202c;
+      --muted: #4a5568;
+      --accent: #0f766e;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #030d11;
+        --surface: #071921;
+        --border: #133540;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --accent: #34d399;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      line-height: 1.65;
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 1.5rem 1.25rem 3rem;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 1rem;
+      margin-bottom: 1.5rem;
+    }
+    h1 {
+      font-size: 1.85rem;
+      line-height: 1.25;
+      margin: 0 0 0.4rem;
+    }
+    .meta {
+      color: var(--muted);
+      font-size: 0.92rem;
+      margin: 0;
+    }
+    h2 {
+      font-size: 1.2rem;
+      margin: 1.75rem 0 0.6rem;
+      color: var(--text);
+    }
+    p, li {
+      color: var(--text);
+      font-size: 0.98rem;
+    }
+    ul {
+      padding-left: 1.25rem;
+      margin: 0.5rem 0 1rem;
+    }
+    li { margin-bottom: 0.55rem; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem 1.15rem;
+      margin: 1.25rem 0;
+    }
+    a {
+      color: var(--accent);
+      text-decoration: underline;
+      word-break: break-word;
+    }
   </style>
 </head>
 <body>
-  <h1>Spentee Privacy Policy</h1>
-  <p>Effective date: December 1, 2026</p>
+  <header>
+    <h1>Spentee Privacy Policy</h1>
+    <p class="meta">Effective Date: December 7, 2026 &bull; Official Policy URL: https://spentee.com/privacy-policy</p>
+  </header>
 
-  <div class="notice">
-    <strong>Hosting &amp; Support Verification Notice:</strong> Host this policy at a public HTTPS URL and verify inbound mail delivery for <strong>support@spentee.com</strong> before Play Store production release.
+  <h2>1. Introduction &amp; Scope</h2>
+  <p>Spentee ("the App") is a personal finance tracking, budgeting, and spending insights application designed for Android devices. This Privacy Policy explains what information Spentee collects, how it is stored and processed on your device and in the cloud, what choices you control, and how you can permanently delete your account and data.</p>
+
+  <div class="card">
+    <strong>No Bank Logins or SMS Scraping:</strong> All income, expenses, budgets, savings goals, transfers, and lent/borrowed entries in Spentee are entered manually by you. Spentee never requests bank account credentials, never connects directly to bank APIs, and never reads your SMS or email inbox.
   </div>
-
-  <h2>1. Introduction</h2>
-  <p>Spentee (the "App") is a personal finance tracking and insights application. This Privacy Policy describes what data Spentee collects, how it is stored and processed, and how you control or delete your data.</p>
 
   <h2>2. Information We Collect</h2>
   <ul>
-    <li><strong>Account information</strong>: When you create an account via Email/Password or Google Sign-In, Firebase Authentication stores your account UID, email address, display name, and verification status.</li>
-    <li><strong>User-entered financial records</strong>: Transactions, opening balances, monthly budgets, savings goals, custom categories, lent/borrowed records, and AI chat sessions that you record inside Spentee. Spentee does <strong>not</strong> access bank credentials or read device SMS messages.</li>
-    <li><strong>Advertising identifiers</strong>: Google Mobile Ads (AdMob) collects device and advertising identifiers and ad interaction data as governed by Google's advertising policies.</li>
+    <li><strong>Account Information (Firebase Authentication):</strong> When you sign up or sign in using Email/Password or Google Sign-In, Firebase Authentication processes and stores your account identifier (UID), email address, display name (if provided), authentication provider, and email verification status.</li>
+    <li><strong>User-Entered Financial &amp; Preference Records:</strong> Manual transactions, opening balances, monthly category budgets, savings goals, lent/borrowed records, custom categories, notification preferences, selected app language, and roast tone preferences that you create inside Spentee.</li>
+    <li><strong>AI Chat Interactions:</strong> Messages you enter in Spentee AI chat and locally saved chat sessions (partitioned on your device by account UID).</li>
+    <li><strong>Advertising Identifiers &amp; Consent Signals:</strong> Google Mobile Ads (AdMob) and Google's User Messaging Platform (UMP) process device/advertising identifiers (Android Advertising ID and AdServices signals), IP-derived region information, and ad interaction metrics needed to enforce your consent status and display banner advertisements.</li>
   </ul>
 
-  <h2>3. How We Use and Store Your Data</h2>
+  <h2>3. Storage Architecture &amp; Optional Cloud Synchronization</h2>
   <ul>
-    <li><strong>Local-first storage &amp; Cloud Sync</strong>: Financial records are stored locally on your device and synchronized with your authenticated Firebase Cloud Firestore account when online, protected by user-scoped Firestore security rules.</li>
-    <li><strong>Spentee AI processing</strong>: Personal spending calculations, budgets, and roasts are computed on your device. When you ask general financial questions using Spentee AI cloud chat, queries are authenticated with your Firebase ID token through our backend proxy (Firebase Cloud Functions / backend proxy) and forwarded to the Gemini API. High-level spending summaries are included in prompts only when you explicitly consent in chat.</li>
-    <li><strong>No sale of personal financial records</strong>: Spentee does not sell or rent your personal financial data.</li>
+    <li><strong>Local-First Storage:</strong> Financial entries, budgets, preferences, and AI chat history are persisted locally on your device and isolated per signed-in user UID.</li>
+    <li><strong>Optional Authenticated Cloud Sync (Cloud Firestore):</strong> When you sign in with Google Sign-In or a verified Email/Password account and are online, your user-entered records sync across devices to Google Cloud Firestore under user-scoped security rules restricting read, write, and delete access exclusively to your authenticated account UID.</li>
+    <li><strong>Cloud File Storage Disabled:</strong> Spentee does not upload files, receipts, or documents to Firebase Cloud Storage (Storage rules deny all reads and writes).</li>
+    <li><strong>Backup Behavior:</strong> Android cloud auto-backup is disabled (<code>android:allowBackup="false"</code>) to avoid unencrypted OS backup copies of local financial files.</li>
   </ul>
 
-  <h2>4. Retention and Account Deletion</h2>
-  <p>Your financial records remain stored in your local storage and your Firebase Cloud Firestore account until you edit them or delete your account using the in-app <strong>Profile &rarr; Delete Account</strong> flow. Account deletion re-authenticates your credentials first and permanently removes your Firestore subcollections, Firebase Authentication user, scheduled notifications, and local device files.</p>
-
-  <h2>5. Third-Party Services</h2>
+  <h2>4. Spentee AI, AI Roast &amp; Sensitive Category Protection</h2>
   <ul>
-    <li>Firebase Authentication and Cloud Firestore (Google LLC) for account verification and cloud synchronization.</li>
-    <li>Google Mobile Ads (AdMob) for displaying banner advertisements.</li>
-    <li>Google Gemini API via Spentee's authenticated backend proxy for optional general conversational financial questions.</li>
+    <li><strong>On-Device Financial Calculations &amp; AI Roast:</strong> Spending totals, category breakdowns, monthly budget calculations, predictive summaries, and personalized <strong>AI Roast</strong> feedback are computed deterministically on your device from your own entries.</li>
+    <li><strong>Cloud AI Processing via Authenticated Proxy:</strong> When you ask general educational financial questions or optional cloud-routed advice questions in Spentee AI chat, your query is authenticated with your Firebase ID token, sent over HTTPS to Spentee's Firebase Cloud Functions backend proxy, rate-limited per user, and forwarded to the Google Gemini API. Gemini API credentials are stored strictly server-side.</li>
+    <li><strong>Explicit AI Consent &amp; Sensitive Category Masking:</strong> Cloud AI receives aggregated monthly summary totals only when you explicitly grant <strong>AI Data Access Consent</strong> (in Chat or Profile) and submit a personal financial question. Essential and sensitive spending categories (such as healthcare/medical, rent/housing, family support/parents, utilities, education, and loan/EMI payments) are protected from shaming roasts or budget-cut recommendations and are masked under the generic label <code>"Essentials"</code> in consented cloud AI summaries.</li>
+    <li><strong>Educational Disclaimer:</strong> Spentee AI insights, AI Roasts, and savings suggestions are provided for general educational information only and do not constitute certified financial, investment, tax, or legal advice.</li>
   </ul>
 
-  <h2>6. Educational Financial Disclaimer</h2>
-  <p>Spentee AI provides general financial information and spending insights for educational purposes only and does not provide certified financial, investment, tax, or legal advice.</p>
+  <h2>5. Notifications &amp; Device Permissions</h2>
+  <ul>
+    <li><strong>On-Device Scheduled Notifications:</strong> Spentee uses local device notifications for optional Daily Logging Reminders, Sunday Weekly Spending Summaries, alternating Mon/Wed/Fri AI Roasts and Tue/Thu/Sat Spending Motivation, and real-time budget threshold warnings (80% and 100%). Notification text is generated locally from your device records without external marketing push servers.</li>
+    <li><strong>Lock-Screen Privacy:</strong> Spentee notifications use Android private lock-screen visibility to limit sensitive financial preview exposure when your device is locked.</li>
+    <li><strong>Permissions Control:</strong> You can grant, deny, or revoke Android notification permissions (<code>POST_NOTIFICATIONS</code>) and optional exact alarm permissions (<code>SCHEDULE_EXACT_ALARM</code>; Spentee automatically falls back to inexact scheduling when denied) anytime in Android Settings or inside <strong>Profile &rarr; Reminders &amp; Notifications</strong>.</li>
+  </ul>
 
-  <h2>7. Contact Us</h2>
-  <p>If you have privacy questions or data deletion requests, contact us at <a href="mailto:support@spentee.com">support@spentee.com</a> (verify active mailbox readiness prior to store launch).</p>
+  <h2>6. Google AdMob &amp; UMP Consent Controls</h2>
+  <ul>
+    <li><strong>Consent-Gated Banner Ads:</strong> Spentee requests user consent choices via Google UMP before initializing the Google Mobile Ads SDK or loading banner advertisements (shown on Home, Insights, and non-typing Chat views).</li>
+    <li><strong>Privacy Options:</strong> Where required by regional privacy regulations, you can update or withdraw your ad personalization choices anytime in <strong>Profile &rarr; Ad Privacy Settings</strong>.</li>
+    <li><strong>No Sale of Financial Records:</strong> Spentee never sells or rents your personal financial entries, and financial transaction details are never passed to AdMob.</li>
+  </ul>
+
+  <h2>7. Third-Party Services</h2>
+  <p>Spentee relies on the following third-party service providers solely to deliver authentication, synchronization, cloud AI chat, and ad delivery:</p>
+  <ul>
+    <li><strong>Google Firebase Authentication &amp; Cloud Firestore</strong> &ndash; Account login, verification, and encrypted-in-transit cross-device synchronization.</li>
+    <li><strong>Google Firebase Cloud Functions &amp; Google Gemini API</strong> &ndash; Authenticated processing of general conversational finance questions and consented high-level summaries.</li>
+    <li><strong>Google AdMob &amp; Google User Messaging Platform (UMP)</strong> &ndash; Consent management and banner ad delivery.</li>
+  </ul>
+
+  <h2>8. Data Retention, User Rights &amp; Account Deletion</h2>
+  <ul>
+    <li><strong>Retention:</strong> Your data stays on your device and in your authenticated Cloud Firestore account until you edit items, sign out (which clears active in-memory session state), or permanently delete your account.</li>
+    <li><strong>Your Controls &amp; Rights:</strong> You may review, edit, or delete individual entries anytime, toggle <strong>AI Data Access Consent</strong> on or off, adjust <strong>Ad Privacy Settings</strong> (where applicable), disable notifications, or permanently delete your entire account.</li>
+    <li><strong>Permanent Account Deletion:</strong> Using <strong>Profile &rarr; Delete Account</strong> inside Spentee re-authenticates your session and permanently deletes your Cloud Firestore documents and subcollections, your Firebase Authentication account, scheduled local notifications, and all local/backup/chat files on the device.</li>
+  </ul>
+
+  <h2>9. Children's Privacy</h2>
+  <p>Spentee is not directed to children under 13 (or the minimum age required in your jurisdiction), and we do not knowingly collect personal data from children.</p>
+
+  <h2>10. Contact Us</h2>
+  <p>If you have questions about this Privacy Policy, your privacy rights, or account/data deletion support, please contact us at <a href="mailto:support@spentee.com">support@spentee.com</a>.</p>
 </body>
 </html>

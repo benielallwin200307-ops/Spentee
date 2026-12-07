@@ -56,11 +56,19 @@ async function sendViaResend({ apiKey, to, emailContent, fetchImpl = fetch }) {
   }
 }
 
+function sanitizeErrorMessage(err) {
+  const raw = String(err?.message || 'Unknown error');
+  return raw
+    .replace(/https?:\/\/\S+/gi, '[redacted-url]')
+    .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]');
+}
+
 function createAuthEmailHandler({
   verifyIdToken,
   generateVerificationLink,
   generateResetLink,
   getApiKey,
+  getSenderConfig,
   fetchImpl = fetch,
   sendEmailImpl,
   verificationLimiter = defaultVerificationLimiter,
@@ -168,9 +176,11 @@ function createAuthEmailHandler({
         }
 
         const actionUrl = await generateVerificationLink(decoded.email);
+        const senderConfig = typeof getSenderConfig === 'function' ? getSenderConfig() : undefined;
         const emailContent = buildVerificationEmail({
           displayName: body.displayName || decoded.name || '',
           actionUrl,
+          senderConfig,
         });
         await dispatchEmail(decoded.email, emailContent);
         return res.status(200).json({ sent: true });
@@ -199,9 +209,11 @@ function createAuthEmailHandler({
 
       try {
         const actionUrl = await generateResetLink(email);
+        const senderConfig = typeof getSenderConfig === 'function' ? getSenderConfig() : undefined;
         const emailContent = buildPasswordResetEmail({
           displayName: body.displayName || '',
           actionUrl,
+          senderConfig,
         });
         await dispatchEmail(email, emailContent);
       } catch (linkErr) {
@@ -217,7 +229,10 @@ function createAuthEmailHandler({
       });
     } catch (err) {
       if (logger && typeof logger.error === 'function') {
-        logger.error('spenteeAuthEmail failed', { message: err?.message || 'Unknown error' });
+        logger.error('spenteeAuthEmail failed', {
+          code: typeof err?.code === 'string' ? err.code : 'email_dispatch_error',
+          message: sanitizeErrorMessage(err),
+        });
       }
       return res.status(500).json({
         error: 'Email Dispatch Failed',
