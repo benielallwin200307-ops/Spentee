@@ -9,6 +9,7 @@ import 'package:spentee/screens/auth_screens.dart';
 import 'package:spentee/screens/email_verification_screen.dart';
 import 'package:spentee/screens/help_support_screen.dart';
 import 'package:spentee/screens/main_shell.dart';
+import 'package:spentee/services/app_tour_strings.dart';
 import 'package:spentee/services/notification_service.dart';
 import 'package:spentee/services/sync_service.dart';
 import 'package:spentee/state/app_state.dart';
@@ -212,13 +213,44 @@ void main() {
         expect(find.text('Step 6 of 7'), findsOneWidget);
         expect(find.text('Custom Categories'), findsOneWidget);
 
-        // Step 7: Profile & Settings (Finish instead of Next)
+        // Step 7: Opening Balance (scrolls Profile -> Opening Balance into view, Finish instead of Next)
+        await tester.tap(find.byKey(const ValueKey('tour_next_button')));
+        await tester.pumpAndSettle();
+        final step7Card = find.byKey(const ValueKey('app_tour_tooltip_card'));
+        expect(find.text('Step 7 of 7'), findsOneWidget);
+        expect(
+          find.descendant(of: step7Card, matching: find.text('Opening Balance')),
+          findsOneWidget,
+        );
+        expect(
+          find.text(
+            'Add the balance you have today so Spentee can track how much money you have as you record income and expenses.',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: step7Card,
+            matching: find.byKey(const ValueKey('tour_back_button')),
+          ),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('tour_next_button')), findsNothing);
+        expect(find.byKey(const ValueKey('tour_finish_button')), findsOneWidget);
+
+        // Spotlight targets the specific Opening Balance row on Profile (not whole screen)
+        final step7Overlay =
+            tester.widget<AppTourOverlay>(find.byType(AppTourOverlay));
+        expect(step7Overlay.targetRect, isNotNull);
+        expect(step7Overlay.targetRect!.height, lessThan(120.0));
+
+        // Verify Back works from Step 7 -> Step 6 and Next returns to Step 7
+        await tester.tap(find.byKey(const ValueKey('tour_back_button')));
+        await tester.pumpAndSettle();
+        expect(find.text('Step 6 of 7'), findsOneWidget);
         await tester.tap(find.byKey(const ValueKey('tour_next_button')));
         await tester.pumpAndSettle();
         expect(find.text('Step 7 of 7'), findsOneWidget);
-        expect(find.text('Profile & Settings'), findsOneWidget);
-        expect(find.byKey(const ValueKey('tour_next_button')), findsNothing);
-        expect(find.byKey(const ValueKey('tour_finish_button')), findsOneWidget);
 
         // Finish restores Home tab, marks tour completed, leaves data & AI chat untouched
         await tester.tap(find.byKey(const ValueKey('tour_finish_button')));
@@ -531,7 +563,7 @@ void main() {
           'Analytics & Insights',
           'Spentee AI Assistant',
           'Custom Categories',
-          'Profile & Settings',
+          'Opening Balance',
         ];
 
         for (final lang in [
@@ -621,6 +653,51 @@ void main() {
         }
 
         await tester.runAsync(() async => pumpEventQueue(times: 40));
+      },
+    );
+
+    testWidgets(
+      'Step 7 AppTourOverlay handles unavailable target rect gracefully without crashing',
+      (tester) async {
+        bool finished = false;
+        bool wentBack = false;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Stack(
+                children: [
+                  AppTourOverlay(
+                    stepIndex: 6,
+                    totalSteps: AppTourStrings.steps.length,
+                    targetRect: null,
+                    stepSpec: AppTourStrings.steps[6],
+                    onNext: () {},
+                    onBack: () => wentBack = true,
+                    onSkip: () {},
+                    onFinish: () => finished = true,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Step 7 of 7'), findsOneWidget);
+        expect(find.text('Opening Balance'), findsOneWidget);
+        expect(
+          find.text(
+            'Add the balance you have today so Spentee can track how much money you have as you record income and expenses.',
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const ValueKey('tour_back_button')));
+        await tester.pump();
+        expect(wentBack, isTrue);
+
+        await tester.tap(find.byKey(const ValueKey('tour_finish_button')));
+        await tester.pump();
+        expect(finished, isTrue);
       },
     );
   });

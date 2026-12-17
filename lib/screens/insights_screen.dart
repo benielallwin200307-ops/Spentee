@@ -12,6 +12,7 @@ import 'chat_screen.dart';
 import 'category_breakdown_screen.dart';
 import '../ads/adaptive_banner_ad_widget.dart';
 import '../ads/ad_ids.dart';
+import '../utils/app_currency.dart';
 
 /// Data model for category expense breakdown
 class _CategoryBreakdown {
@@ -220,51 +221,24 @@ class _InsightsScreenState extends State<InsightsScreen> {
     }
   }
 
-  /// Format an amount into standard Indian Rupee format (e.g. ₹ 50,000 or ₹ 12,480)
+  /// Format an amount into the selected currency format.
   String _formatINR(double amount, {bool showDecimals = false, bool spaceAfterSymbol = false}) {
-    if (amount <= 0 && amount > -0.01) return spaceAfterSymbol ? '₹ 0' : '₹0';
-    final isNegative = amount < 0;
-    final absAmount = amount.abs();
-    final intPart = absAmount.truncate();
-    final decPart = showDecimals ? (absAmount - intPart).toStringAsFixed(2).substring(1) : '';
-
-    final str = intPart.toString();
-    String formatted;
-    if (str.length <= 3) {
-      formatted = str;
-    } else {
-      final lastThree = str.substring(str.length - 3);
-      final remaining = str.substring(0, str.length - 3);
-      final buffer = StringBuffer();
-
-      for (int i = 0; i < remaining.length; i++) {
-        if (i > 0 && (remaining.length - i) % 2 == 0) {
-          buffer.write(',');
-        }
-        buffer.write(remaining[i]);
-      }
-      buffer.write(',');
-      buffer.write(lastThree);
-      formatted = buffer.toString();
-    }
-
-    final symbol = spaceAfterSymbol ? '₹ ' : '₹';
-    return '${isNegative ? '-' : ''}$symbol$formatted$decPart';
+    return AppCurrencies.formatAmount(
+      amount,
+      currency: _activeCurrency,
+      decimalMode: showDecimals
+          ? CurrencyDecimalMode.alwaysTwo
+          : CurrencyDecimalMode.none,
+      spaceAfterSymbol: spaceAfterSymbol,
+    );
   }
 
   /// Format short numbers for chart Y-axis (e.g. 60K, 40K, 0)
   String _formatCompact(double value) {
-    if (value <= 0) return '0';
-    if (value >= 100000) {
-      final l = (value / 100000).toStringAsFixed(1).replaceAll('.0', '');
-      return '${l}L';
-    }
-    if (value >= 1000) {
-      final k = (value / 1000).toStringAsFixed(0);
-      return '${k}K';
-    }
-    return value.toStringAsFixed(0);
+    return AppCurrencies.formatCompactValue(value, currency: _activeCurrency);
   }
+
+  AppCurrency _activeCurrency = AppCurrencies.activeCurrency;
 
   // Period label based on current mode
   String get _periodLabel {
@@ -338,6 +312,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
     final appState = AppStateScope.of(context);
     final currentNow = appState.currentDateTime;
     final allTxs = appState.transactions.where((tx) => !tx.isDeleted).toList();
+    _activeCurrency = appState.selectedCurrency;
 
     // Calculate current period's reconciled income & expenses via shared calculator
     final currentCalc = _computePeriodResult(allTxs, _selectedPeriod);
@@ -642,18 +617,19 @@ class _InsightsScreenState extends State<InsightsScreen> {
     required PeriodComparison spentComparison,
     required String baselineLabel,
   }) {
+    final zeroStr = _formatINR(0);
     final incomeTrendText = FinancialCalculator.formatPeriodTrendText(
       comparison: incomeComparison,
       baselineLabel: baselineLabel,
       zeroBothText: '0% from $baselineLabel',
-      newActivityText: 'New income (₹0 $baselineLabel)',
+      newActivityText: 'New income ($zeroStr $baselineLabel)',
     );
 
     final spentTrendText = FinancialCalculator.formatPeriodTrendText(
       comparison: spentComparison,
       baselineLabel: baselineLabel,
       zeroBothText: 'No spends recorded',
-      newActivityText: 'New spending (₹0 $baselineLabel)',
+      newActivityText: 'New spending ($zeroStr $baselineLabel)',
     );
     final isSpentTrendingUp = spentComparison.isNewActivity ||
         (spentComparison.roundedPercent ?? 0) > 0;

@@ -39,11 +39,15 @@ class _RoastScreenState extends State<RoastScreen> {
         .toList();
     final bool hasData = expenseTxs.length >= 3 && monthCalc.totalExpense > 0;
 
+    final currency = appState.selectedCurrency;
+    final sym = currency.symbol;
+    final sep = currency.defaultSpaceAfterSymbol ? ' ' : '';
+
     String insightText;
     String weekendLabel = 'Fri - Sun Average';
-    String weekendVal = '₹0 / day';
+    String weekendVal = '$sym${sep}0 / day';
     String weekdayLabel = 'Mon - Thu Average';
-    String weekdayVal = '₹0 / day';
+    String weekdayVal = '$sym${sep}0 / day';
 
     final topDiscretionary = SensitiveSpendingClassifier.findTopTrimCandidate(
       monthCalc.categoryExpenses,
@@ -54,7 +58,7 @@ class _RoastScreenState extends State<RoastScreen> {
     if (topDiscretionary != null && topDiscretionary.value > 0) {
       final potentialSavings = (topDiscretionary.value * 0.15).round();
       suggestionText =
-          'Trimming 15% off your ${topDiscretionary.key} spend can save ₹$potentialSavings this month.';
+          'Trimming 15% off your ${topDiscretionary.key} spend can save $sym$sep$potentialSavings this month.';
     } else if (monthCalc.totalExpense > 0) {
       suggestionText =
           'Essential, family, healthcare, rent, and loan categories are kept separate from cut suggestions. Track optional wants to spot flexible savings.';
@@ -95,9 +99,9 @@ class _RoastScreenState extends State<RoastScreen> {
           weekdayDays.isNotEmpty ? weekdaySpend / weekdayDays.length : 0.0;
 
       weekendLabel = 'Fri - Sun Average';
-      weekendVal = '₹${weekendAvg.toStringAsFixed(0)} / day';
+      weekendVal = '$sym$sep${weekendAvg.toStringAsFixed(0)} / day';
       weekdayLabel = 'Mon - Thu Average';
-      weekdayVal = '₹${weekdayAvg.toStringAsFixed(0)} / day';
+      weekdayVal = '$sym$sep${weekdayAvg.toStringAsFixed(0)} / day';
 
       if (weekendAvg > 0 && weekdayAvg == 0) {
         insightText =

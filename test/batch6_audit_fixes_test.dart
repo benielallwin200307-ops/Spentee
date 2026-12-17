@@ -120,9 +120,9 @@ void main() {
       }
     });
 
-    test('AppConfig default version and buildNumber align with pubspec version 1.0.2+11', () {
-      expect(AppConfig.version, '1.0.2');
-      expect(AppConfig.buildNumber, '11');
+    test('AppConfig default version and buildNumber align with pubspec version 1.0.3+12', () {
+      expect(AppConfig.version, '1.0.3');
+      expect(AppConfig.buildNumber, '12');
     });
 
     test('StorageDirectoryResolver and AiChatService persist and delete isolated chat history', () async {

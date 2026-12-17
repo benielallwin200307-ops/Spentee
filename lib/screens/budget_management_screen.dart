@@ -3,6 +3,7 @@ import '../models/budget.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../utils/amount_validation.dart';
+import '../utils/app_currency.dart';
 import '../widgets/monthly_budget_summary_card.dart';
 
 /// Screen for managing monthly category budgets with live spending tracking,
@@ -120,6 +121,8 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (ctx) {
+        final activeCurrency = AppStateScope.maybeOf(context)?.selectedCurrency ??
+            AppCurrencies.activeCurrency;
         return StatefulBuilder(
           builder: (context, setModalState) {
             return Padding(
@@ -231,9 +234,9 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
                   const SizedBox(height: 16),
 
                   // Amount Input
-                  const Text(
-                    'Monthly Limit (₹)',
-                    style: TextStyle(
+                  Text(
+                    'Monthly Limit (${activeCurrency.symbol})',
+                    style: const TextStyle(
                       color: AppTheme.textGrey,
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -259,16 +262,16 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
                         fontSize: 18,
                         fontWeight: FontWeight.w700,
                       ),
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         border: InputBorder.none,
                         hintText: 'e.g. 5000',
-                        hintStyle: TextStyle(
+                        hintStyle: const TextStyle(
                           color: Color(0xFF556980),
                           fontSize: 16,
                           fontWeight: FontWeight.w400,
                         ),
-                        prefixText: '₹ ',
-                        prefixStyle: TextStyle(
+                        prefixText: '${activeCurrency.symbol} ',
+                        prefixStyle: const TextStyle(
                           color: AppTheme.primaryMint,
                           fontSize: 18,
                           fontWeight: FontWeight.w700,
@@ -306,12 +309,13 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
                               amountController.text,
                               historicalAllowedAmount:
                                   existingBudget?.limitAmount,
+                              currency: activeCurrency,
                             );
                             if (!validation.isValid) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
                                   content: Text(validation.errorMessage ??
-                                      'Please enter a valid amount greater than ₹0'),
+                                      'Please enter a valid amount greater than ${activeCurrency.symbol}0'),
                                   backgroundColor: AppTheme.accentPink,
                                 ),
                               );
@@ -327,6 +331,7 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
                                 itemLabel: 'monthly budget',
                                 historicalAllowedAmount:
                                     existingBudget?.limitAmount,
+                                currency: activeCurrency,
                               );
                               if (!confirmed || !ctx.mounted) return;
                             }
@@ -355,7 +360,7 @@ class _BudgetManagementScreenState extends State<BudgetManagementScreen> {
                                 SnackBar(
                                   content: Text(isEditing
                                       ? 'Updated $selectedCategory budget!'
-                                      : 'Set $selectedCategory budget to ₹${parsed.toStringAsFixed(0)}!'),
+                                      : 'Set $selectedCategory budget to ${activeCurrency.symbol}${activeCurrency.defaultSpaceAfterSymbol ? ' ' : ''}${parsed.toStringAsFixed(0)}!'),
                                   backgroundColor: const Color(0xFF0D2526),
                                 ),
                               );

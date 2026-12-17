@@ -20,6 +20,7 @@ import '../services/notification_service.dart';
 // ignore_for_file: depend_on_referenced_packages
 import '../utils/date_restriction.dart';
 import '../utils/amount_validation.dart';
+import '../utils/app_currency.dart';
 import '../utils/storage_directory_resolver.dart';
 
 /// Central state manager with persistent user profile and theme preferences.
@@ -68,15 +69,42 @@ class AppState extends ChangeNotifier {
   double _balance = 0.0;
   double get balance => _balance;
 
-  /// Spendable cash in hand (equals Main Balance, reflecting opening balance and all debt inflows/outflows).
+  static const List<String> cashAndBankAccounts = [
+    'Primary Bank Account',
+  ];
+
+  /// Signed credit card running balance (starts at 0; purchases make it more
+  /// negative; card payments bring it back toward 0).
+  double get creditCardBalance {
+    double bal = 0.0;
+    for (final tx in _transactions) {
+      if (tx.isDeleted) continue;
+      if (tx.isCreditCardExpense) {
+        bal -= tx.amount;
+      } else if (tx.isCreditCardPayment) {
+        bal += tx.amount;
+      }
+    }
+    return bal;
+  }
+
+  /// Cash and bank funds combined (matches [availableBalance]; unpaid credit
+  /// card expenses do not subtract from cash/bank funds, while credit card
+  /// payments from Primary Bank Account reduce them).
+  double get cashAndBankBalance => _balance;
+
+  /// Spendable cash and bank funds (equals Main Balance; unaffected by unpaid
+  /// credit card purchases until a payment transfer is made from bank/cash).
   double get availableBalance => _balance;
 
-  /// Net Worth = Main Balance + Money to Collect − Money to Repay
+  /// Net Worth = Cash & Bank Balance + Signed Credit Card Balance + Money to Collect − Money to Repay
   double get netWorth =>
-      _balance + totalLentOutstanding - totalBorrowedOutstanding;
+      _balance + creditCardBalance + totalLentOutstanding - totalBorrowedOutstanding;
 
   double _txCashDelta(Transaction tx) {
     if (tx.isDeleted) return 0.0;
+    if (tx.isCreditCardExpense) return 0.0;
+    if (tx.isCreditCardPayment) return -tx.amount;
     if (tx.isCashOutflow) return -tx.amount;
     if (tx.isCashInflow) return tx.amount;
     return 0.0;
@@ -107,6 +135,22 @@ class AppState extends ChangeNotifier {
   /// An expense is allowed if and only if [amount] > 0 and [amount] <= effective available balance.
   bool canAffordExpense(double amount, {String? excludeTransactionId}) =>
       canAffordOutflow(amount, excludeTransactionId: excludeTransactionId);
+
+  /// Returns effective cash and bank balance, excluding any prior delta from [excludeTransactionId].
+  double getEffectiveCashAndBankBalance({String? excludeTransactionId}) =>
+      getEffectiveAvailableBalance(excludeTransactionId: excludeTransactionId);
+
+  /// Checks whether a credit card payment of [amount] can be funded from cash/bank balances.
+  bool canAffordCreditCardPayment(
+    double amount, {
+    String? excludeTransactionId,
+  }) {
+    if (!amount.isFinite || amount <= 0) return false;
+    final effectiveCashAndBank = getEffectiveCashAndBankBalance(
+      excludeTransactionId: excludeTransactionId,
+    );
+    return amount <= effectiveCashAndBank + 0.000001;
+  }
 
   /// Updates the user's opening balance and deterministically recalculates
   /// the available balance without touching historical transactions.
@@ -720,6 +764,98 @@ class AppState extends ChangeNotifier {
           languageChanged = true;
         }
       }
+      bool currencyChanged = false;
+      if (profileData['currencyCode'] != null) {
+        final normRemoteCurrency =
+            AppCurrencies.normalizeCode(profileData['currencyCode'].toString());
+        final remoteCurrencyUpdatedStr = profileData['currencyUpdatedAt'] as String?;
+        final remoteCurrencyUpdatedAt = remoteCurrencyUpdatedStr != null
+            ? DateTime.tryParse(remoteCurrencyUpdatedStr)
+            : null;
+        final shouldApplyCurrency =
+            (_currencyUpdatedAt == null && remoteCurrencyUpdatedAt == null) ||
+            (remoteCurrencyUpdatedAt != null &&
+                (_currencyUpdatedAt == null ||
+                    remoteCurrencyUpdatedAt.isAfter(_currencyUpdatedAt!)));
+        if (shouldApplyCurrency && normRemoteCurrency != _currencyCode) {
+          _currencyCode = normRemoteCurrency;
+          _currencyUpdatedAt = remoteCurrencyUpdatedAt;
+          AppCurrencies.activeCurrency = selectedCurrency;
+          if (_userUid.isNotEmpty) {
+            _saveUserPrefsToProfile(_userUid);
+          }
+          changed = true;
+          currencyChanged = true;
+        }
+      }
+      if (profileData['creditCardEnabled'] is bool) {
+        final remoteCreditCardEnabled = profileData['creditCardEnabled'] as bool;
+        final remoteCcUpdatedStr =
+            profileData['creditCardEnabledUpdatedAt'] as String?;
+        final remoteCcUpdatedAt = remoteCcUpdatedStr != null
+            ? DateTime.tryParse(remoteCcUpdatedStr)
+            : null;
+        final shouldApplyCreditCard =
+            (_creditCardEnabledUpdatedAt == null && remoteCcUpdatedAt == null) ||
+            (remoteCcUpdatedAt != null &&
+                (_creditCardEnabledUpdatedAt == null ||
+                    remoteCcUpdatedAt.isAfter(_creditCardEnabledUpdatedAt!)));
+        if (shouldApplyCreditCard &&
+            remoteCreditCardEnabled != _creditCardEnabled) {
+          _creditCardEnabled = remoteCreditCardEnabled;
+          _creditCardEnabledUpdatedAt = remoteCcUpdatedAt;
+          if (_userUid.isNotEmpty) {
+            _saveUserPrefsToProfile(_userUid);
+          }
+          changed = true;
+        }
+      }
+      if (profileData['transactionSoundsEnabled'] is bool) {
+        final remoteSoundsEnabled =
+            profileData['transactionSoundsEnabled'] as bool;
+        final remoteSoundsUpdatedStr =
+            profileData['transactionSoundsUpdatedAt'] as String?;
+        final remoteSoundsUpdatedAt = remoteSoundsUpdatedStr != null
+            ? DateTime.tryParse(remoteSoundsUpdatedStr)
+            : null;
+        final shouldApplySounds =
+            (_transactionSoundsUpdatedAt == null &&
+                    remoteSoundsUpdatedAt == null) ||
+                (remoteSoundsUpdatedAt != null &&
+                    (_transactionSoundsUpdatedAt == null ||
+                        remoteSoundsUpdatedAt
+                            .isAfter(_transactionSoundsUpdatedAt!)));
+        if (shouldApplySounds &&
+            remoteSoundsEnabled != _transactionSoundsEnabled) {
+          _transactionSoundsEnabled = remoteSoundsEnabled;
+          _transactionSoundsUpdatedAt = remoteSoundsUpdatedAt;
+          if (_userUid.isNotEmpty) {
+            _saveUserPrefsToProfile(_userUid);
+          }
+          changed = true;
+        }
+      }
+      if (profileData['snowEffectEnabled'] is bool) {
+        final remoteSnowEnabled = profileData['snowEffectEnabled'] as bool;
+        final remoteSnowUpdatedStr =
+            profileData['snowEffectUpdatedAt'] as String?;
+        final remoteSnowUpdatedAt = remoteSnowUpdatedStr != null
+            ? DateTime.tryParse(remoteSnowUpdatedStr)
+            : null;
+        final shouldApplySnow =
+            (_snowEffectUpdatedAt == null && remoteSnowUpdatedAt == null) ||
+                (remoteSnowUpdatedAt != null &&
+                    (_snowEffectUpdatedAt == null ||
+                        remoteSnowUpdatedAt.isAfter(_snowEffectUpdatedAt!)));
+        if (shouldApplySnow && remoteSnowEnabled != _snowEffectEnabled) {
+          _snowEffectEnabled = remoteSnowEnabled;
+          _snowEffectUpdatedAt = remoteSnowUpdatedAt;
+          if (_userUid.isNotEmpty) {
+            _saveUserPrefsToProfile(_userUid);
+          }
+          changed = true;
+        }
+      }
       if (profileData['displayTheme'] != null && profileData['displayTheme'] != _displayTheme) {
         _displayTheme = profileData['displayTheme'];
         changed = true;
@@ -782,12 +918,12 @@ class AppState extends ChangeNotifier {
           balanceChanged = true;
         }
       }
-      if (balanceChanged || languageChanged) {
+      if (balanceChanged || languageChanged || currencyChanged) {
         refreshRoast();
         if (balanceChanged) {
           saveTransactionsToStorage();
         }
-        if (languageChanged) {
+        if (languageChanged || currencyChanged) {
           _scheduleSyncedNotificationRefresh();
           saveToStorage();
         }
@@ -826,6 +962,20 @@ class AppState extends ChangeNotifier {
           'selectedMascot': _selectedMascot,
           'userGender': _userGender,
           'selectedLanguage': _selectedLanguage,
+          'currencyCode': _currencyCode,
+          if (_currencyUpdatedAt != null)
+            'currencyUpdatedAt': _currencyUpdatedAt!.toIso8601String(),
+          'creditCardEnabled': _creditCardEnabled,
+          if (_creditCardEnabledUpdatedAt != null)
+            'creditCardEnabledUpdatedAt':
+                _creditCardEnabledUpdatedAt!.toIso8601String(),
+          'transactionSoundsEnabled': _transactionSoundsEnabled,
+          if (_transactionSoundsUpdatedAt != null)
+            'transactionSoundsUpdatedAt':
+                _transactionSoundsUpdatedAt!.toIso8601String(),
+          'snowEffectEnabled': _snowEffectEnabled,
+          if (_snowEffectUpdatedAt != null)
+            'snowEffectUpdatedAt': _snowEffectUpdatedAt!.toIso8601String(),
           'displayTheme': _displayTheme,
           'notificationTime': _notificationTime,
           'viewedBudgetSummaryMonths':
@@ -1207,6 +1357,20 @@ class AppState extends ChangeNotifier {
         'userGender': _userGender,
         'selectedMascot': _selectedMascot,
         'selectedLanguage': _selectedLanguage,
+        'currencyCode': _currencyCode,
+        if (_currencyUpdatedAt != null)
+          'currencyUpdatedAt': _currencyUpdatedAt!.toIso8601String(),
+        'creditCardEnabled': _creditCardEnabled,
+        if (_creditCardEnabledUpdatedAt != null)
+          'creditCardEnabledUpdatedAt':
+              _creditCardEnabledUpdatedAt!.toIso8601String(),
+        'transactionSoundsEnabled': _transactionSoundsEnabled,
+        if (_transactionSoundsUpdatedAt != null)
+          'transactionSoundsUpdatedAt':
+              _transactionSoundsUpdatedAt!.toIso8601String(),
+        'snowEffectEnabled': _snowEffectEnabled,
+        if (_snowEffectUpdatedAt != null)
+          'snowEffectUpdatedAt': _snowEffectUpdatedAt!.toIso8601String(),
         'displayTheme': _displayTheme,
         'notifications': _notifications,
         'notificationTime': _notificationTime,
@@ -1229,6 +1393,20 @@ class AppState extends ChangeNotifier {
           'userGender': _userGender,
           'selectedMascot': _selectedMascot,
           'selectedLanguage': _selectedLanguage,
+          'currencyCode': _currencyCode,
+          if (_currencyUpdatedAt != null)
+            'currencyUpdatedAt': _currencyUpdatedAt!.toIso8601String(),
+          'creditCardEnabled': _creditCardEnabled,
+          if (_creditCardEnabledUpdatedAt != null)
+            'creditCardEnabledUpdatedAt':
+                _creditCardEnabledUpdatedAt!.toIso8601String(),
+          'transactionSoundsEnabled': _transactionSoundsEnabled,
+          if (_transactionSoundsUpdatedAt != null)
+            'transactionSoundsUpdatedAt':
+                _transactionSoundsUpdatedAt!.toIso8601String(),
+          'snowEffectEnabled': _snowEffectEnabled,
+          if (_snowEffectUpdatedAt != null)
+            'snowEffectUpdatedAt': _snowEffectUpdatedAt!.toIso8601String(),
           'displayTheme': _displayTheme,
           'notificationTime': _notificationTime,
           'viewedBudgetSummaryMonths':
@@ -1277,6 +1455,41 @@ class AppState extends ChangeNotifier {
           if (data.containsKey('selectedLanguage') &&
               data['selectedLanguage'] != null) {
             _selectedLanguage = data['selectedLanguage'];
+          }
+          if (data.containsKey('currencyCode') &&
+              data['currencyCode'] != null) {
+            _currencyCode = AppCurrencies.normalizeCode(
+              data['currencyCode'].toString(),
+            );
+            final currencyUpdatedStr = data['currencyUpdatedAt'] as String?;
+            _currencyUpdatedAt = currencyUpdatedStr != null
+                ? DateTime.tryParse(currencyUpdatedStr)
+                : null;
+            AppCurrencies.activeCurrency = selectedCurrency;
+          }
+          if (data.containsKey('creditCardEnabled') &&
+              data['creditCardEnabled'] is bool) {
+            _creditCardEnabled = data['creditCardEnabled'] as bool;
+            final ccUpdatedStr = data['creditCardEnabledUpdatedAt'] as String?;
+            _creditCardEnabledUpdatedAt =
+                ccUpdatedStr != null ? DateTime.tryParse(ccUpdatedStr) : null;
+          }
+          if (data.containsKey('transactionSoundsEnabled') &&
+              data['transactionSoundsEnabled'] is bool) {
+            _transactionSoundsEnabled =
+                data['transactionSoundsEnabled'] as bool;
+            final soundsUpdatedStr =
+                data['transactionSoundsUpdatedAt'] as String?;
+            _transactionSoundsUpdatedAt = soundsUpdatedStr != null
+                ? DateTime.tryParse(soundsUpdatedStr)
+                : null;
+          }
+          if (data.containsKey('snowEffectEnabled') &&
+              data['snowEffectEnabled'] is bool) {
+            _snowEffectEnabled = data['snowEffectEnabled'] as bool;
+            final snowUpdatedStr = data['snowEffectUpdatedAt'] as String?;
+            _snowEffectUpdatedAt =
+                snowUpdatedStr != null ? DateTime.tryParse(snowUpdatedStr) : null;
           }
           if (data.containsKey('displayTheme') &&
               data['displayTheme'] != null) {
@@ -1388,6 +1601,12 @@ class AppState extends ChangeNotifier {
           ((_userProfiles[_userUid] as Map).containsKey('notifications') ||
               (_userProfiles[_userUid] as Map).containsKey('notificationTime') ||
               (_userProfiles[_userUid] as Map).containsKey('selectedLanguage') ||
+              (_userProfiles[_userUid] as Map).containsKey('currencyCode') ||
+              (_userProfiles[_userUid] as Map).containsKey('creditCardEnabled') ||
+              (_userProfiles[_userUid] as Map)
+                  .containsKey('transactionSoundsEnabled') ||
+              (_userProfiles[_userUid] as Map)
+                  .containsKey('snowEffectEnabled') ||
               (_userProfiles[_userUid] as Map).containsKey('roastIntensity') ||
               (_userProfiles[_userUid] as Map).containsKey('recentRoastIds') ||
               (_userProfiles[_userUid] as Map)
@@ -1447,6 +1666,79 @@ class AppState extends ChangeNotifier {
   }
 
   void setSelectedLanguage(String lang) => setLanguage(lang);
+
+  // Display currency selection ('INR' default)
+  String _currencyCode = AppCurrencies.defaultCode;
+  DateTime? _currencyUpdatedAt;
+
+  AppCurrency get selectedCurrency => AppCurrencies.byCode(_currencyCode);
+  String get currencyCode => selectedCurrency.code;
+  String get currencySymbol => selectedCurrency.symbol;
+
+  void setCurrency(String code) {
+    final normalized = AppCurrencies.normalizeCode(code);
+    if (_currencyCode == normalized && AppCurrencies.activeCurrency.code == normalized) {
+      return;
+    }
+    _currencyCode = normalized;
+    _currencyUpdatedAt = _nowProvider();
+    AppCurrencies.activeCurrency = selectedCurrency;
+    if (_userUid.isNotEmpty) {
+      _saveUserPrefsToProfile(_userUid);
+    }
+    refreshRoast();
+    rescheduleNotifications();
+    notifyListeners();
+    saveToStorage();
+  }
+
+  // Opt-in Credit Card tracking (off by default)
+  bool _creditCardEnabled = false;
+  DateTime? _creditCardEnabledUpdatedAt;
+  bool get creditCardEnabled => _creditCardEnabled;
+
+  Future<void> setCreditCardEnabled(bool enabled) async {
+    if (_creditCardEnabled == enabled) return;
+    _creditCardEnabled = enabled;
+    _creditCardEnabledUpdatedAt = _nowProvider();
+    if (_userUid.isNotEmpty) {
+      _saveUserPrefsToProfile(_userUid);
+    }
+    notifyListeners();
+    await saveToStorage();
+  }
+
+  // Optional transaction sound effects (on by default; respects device silent mode/volume)
+  bool _transactionSoundsEnabled = true;
+  DateTime? _transactionSoundsUpdatedAt;
+  bool get transactionSoundsEnabled => _transactionSoundsEnabled;
+
+  Future<void> setTransactionSoundsEnabled(bool enabled) async {
+    if (_transactionSoundsEnabled == enabled) return;
+    _transactionSoundsEnabled = enabled;
+    _transactionSoundsUpdatedAt = _nowProvider();
+    if (_userUid.isNotEmpty) {
+      _saveUserPrefsToProfile(_userUid);
+    }
+    notifyListeners();
+    await saveToStorage();
+  }
+
+  // Optional subtle seasonal snow overlay across screens (on by default; respects reduced motion)
+  bool _snowEffectEnabled = true;
+  DateTime? _snowEffectUpdatedAt;
+  bool get snowEffectEnabled => _snowEffectEnabled;
+
+  Future<void> setSnowEffectEnabled(bool enabled) async {
+    if (_snowEffectEnabled == enabled) return;
+    _snowEffectEnabled = enabled;
+    _snowEffectUpdatedAt = _nowProvider();
+    if (_userUid.isNotEmpty) {
+      _saveUserPrefsToProfile(_userUid);
+    }
+    notifyListeners();
+    await saveToStorage();
+  }
 
   // Display Theme ('Dark', 'Light', 'System')
   String _displayTheme = 'Dark';
@@ -1510,7 +1802,10 @@ class AppState extends ChangeNotifier {
     saveToStorage();
   }
 
-  void _resetUserNotificationAndRoastState({bool preserveLanguage = false}) {
+  void _resetUserNotificationAndRoastState({
+    bool preserveLanguage = false,
+    bool preserveCurrency = false,
+  }) {
     _notifications['daily'] = true;
     _notifications['weekly'] = true;
     _notifications['budget'] = true;
@@ -1520,6 +1815,17 @@ class AppState extends ChangeNotifier {
     if (!preserveLanguage) {
       _selectedLanguage = 'English';
     }
+    if (!preserveCurrency) {
+      _currencyCode = AppCurrencies.defaultCode;
+      _currencyUpdatedAt = null;
+      AppCurrencies.activeCurrency = selectedCurrency;
+    }
+    _creditCardEnabled = false;
+    _creditCardEnabledUpdatedAt = null;
+    _transactionSoundsEnabled = true;
+    _transactionSoundsUpdatedAt = null;
+    _snowEffectEnabled = true;
+    _snowEffectUpdatedAt = null;
     _roastIntensity = RoastIntensity.savage;
     _recentRoastIds.clear();
     _notificationHistory.clear();
@@ -1536,6 +1842,33 @@ class AppState extends ChangeNotifier {
     existing['notifications'] = Map<String, bool>.from(_notifications);
     existing['notificationTime'] = _notificationTime;
     existing['selectedLanguage'] = _selectedLanguage;
+    existing['currencyCode'] = _currencyCode;
+    if (_currencyUpdatedAt != null) {
+      existing['currencyUpdatedAt'] = _currencyUpdatedAt!.toIso8601String();
+    } else {
+      existing.remove('currencyUpdatedAt');
+    }
+    existing['creditCardEnabled'] = _creditCardEnabled;
+    if (_creditCardEnabledUpdatedAt != null) {
+      existing['creditCardEnabledUpdatedAt'] =
+          _creditCardEnabledUpdatedAt!.toIso8601String();
+    } else {
+      existing.remove('creditCardEnabledUpdatedAt');
+    }
+    existing['transactionSoundsEnabled'] = _transactionSoundsEnabled;
+    if (_transactionSoundsUpdatedAt != null) {
+      existing['transactionSoundsUpdatedAt'] =
+          _transactionSoundsUpdatedAt!.toIso8601String();
+    } else {
+      existing.remove('transactionSoundsUpdatedAt');
+    }
+    existing['snowEffectEnabled'] = _snowEffectEnabled;
+    if (_snowEffectUpdatedAt != null) {
+      existing['snowEffectUpdatedAt'] =
+          _snowEffectUpdatedAt!.toIso8601String();
+    } else {
+      existing.remove('snowEffectUpdatedAt');
+    }
     existing['roastIntensity'] = _roastIntensity.name;
     existing['recentRoastIds'] = List<String>.from(_recentRoastIds);
     existing['notificationHistory'] =
@@ -1550,8 +1883,12 @@ class AppState extends ChangeNotifier {
     final hasSavedLang = profile != null &&
         profile['selectedLanguage'] != null &&
         profile['selectedLanguage'].toString().trim().isNotEmpty;
+    final hasSavedCurrency = profile != null &&
+        profile['currencyCode'] != null &&
+        profile['currencyCode'].toString().trim().isNotEmpty;
     _resetUserNotificationAndRoastState(
       preserveLanguage: preserveOnboardingLang && !hasSavedLang,
+      preserveCurrency: preserveOnboardingLang && !hasSavedCurrency,
     );
     _userConsentedToDataAnalysis =
         profile != null && profile['userConsentedToDataAnalysis'] is bool
@@ -1567,6 +1904,34 @@ class AppState extends ChangeNotifier {
     if (hasSavedLang) {
       _selectedLanguage =
           RoastLibrary.normalizeLanguage(profile['selectedLanguage'].toString());
+    }
+    if (hasSavedCurrency) {
+      _currencyCode =
+          AppCurrencies.normalizeCode(profile['currencyCode'].toString());
+      final savedCurrUpdated = profile['currencyUpdatedAt'] as String?;
+      _currencyUpdatedAt =
+          savedCurrUpdated != null ? DateTime.tryParse(savedCurrUpdated) : null;
+      AppCurrencies.activeCurrency = selectedCurrency;
+    }
+    if (profile['creditCardEnabled'] is bool) {
+      _creditCardEnabled = profile['creditCardEnabled'] as bool;
+      final savedCcUpdated = profile['creditCardEnabledUpdatedAt'] as String?;
+      _creditCardEnabledUpdatedAt =
+          savedCcUpdated != null ? DateTime.tryParse(savedCcUpdated) : null;
+    }
+    if (profile['transactionSoundsEnabled'] is bool) {
+      _transactionSoundsEnabled = profile['transactionSoundsEnabled'] as bool;
+      final savedSoundsUpdated =
+          profile['transactionSoundsUpdatedAt'] as String?;
+      _transactionSoundsUpdatedAt = savedSoundsUpdated != null
+          ? DateTime.tryParse(savedSoundsUpdated)
+          : null;
+    }
+    if (profile['snowEffectEnabled'] is bool) {
+      _snowEffectEnabled = profile['snowEffectEnabled'] as bool;
+      final savedSnowUpdated = profile['snowEffectUpdatedAt'] as String?;
+      _snowEffectUpdatedAt =
+          savedSnowUpdated != null ? DateTime.tryParse(savedSnowUpdated) : null;
     }
     if (profile['notifications'] is Map) {
       (profile['notifications'] as Map).forEach((k, v) {
@@ -1673,6 +2038,7 @@ class AppState extends ChangeNotifier {
           svc.scheduleWeeklyReminder(
             transactions: _transactions,
             language: _selectedLanguage,
+            currencySymbol: currencySymbol,
             nowOverride: _nowProvider(),
             accountUid: scheduledUid,
           );
@@ -1687,6 +2053,7 @@ class AppState extends ChangeNotifier {
             budgets: _budgets,
             savingsGoals: _savingsGoals,
             language: _selectedLanguage,
+            currencySymbol: currencySymbol,
             intensity: _roastIntensity,
             recentRoastIds: _recentRoastIds,
             notificationHistory: _notificationHistory,
@@ -1721,6 +2088,7 @@ class AppState extends ChangeNotifier {
       budgets: _budgets,
       savingsGoals: _savingsGoals,
       language: _selectedLanguage,
+      currencySymbol: currencySymbol,
       intensity: _roastIntensity,
       recentRoastIds: _recentRoastIds,
       notificationHistory: _notificationHistory,
@@ -2001,12 +2369,20 @@ class AppState extends ChangeNotifier {
       return false;
     }
 
-    // Insufficient balance validation for cash outflows (expenses & investments)
-    if (enforceBalanceValidation && tx.isCashOutflow) {
-      if (!canAffordOutflow(tx.amount)) {
-        debugPrint(
-            'Validation failed: Insufficient balance ($_balance) for outflow ${tx.amount}');
-        return false;
+    // Insufficient balance validation for cash outflows & credit card payments
+    if (enforceBalanceValidation) {
+      if (tx.isCreditCardPayment) {
+        if (!canAffordCreditCardPayment(tx.amount)) {
+          debugPrint(
+              'Validation failed: Insufficient cash/bank balance ($cashAndBankBalance) for credit card payment ${tx.amount}');
+          return false;
+        }
+      } else if (tx.isCashOutflow && !tx.isCreditCardExpense) {
+        if (!canAffordOutflow(tx.amount)) {
+          debugPrint(
+              'Validation failed: Insufficient balance ($_balance) for outflow ${tx.amount}');
+          return false;
+        }
       }
     }
     // Calculate previous spending for budget warnings before inserting
@@ -2078,6 +2454,44 @@ class AppState extends ChangeNotifier {
         );
       }
     }
+  }
+
+  /// Records a credit card payment transfer from [fromAccount] to the Credit Card.
+  /// Reduces [cashAndBankBalance] by [amount] and moves [creditCardBalance] toward 0,
+  /// without counting as income or another expense.
+  Future<bool> payCreditCard({
+    required double amount,
+    required String fromAccount,
+    DateTime? date,
+    String note = '',
+  }) async {
+    final trimmedAccount = fromAccount.trim();
+    if (trimmedAccount.isEmpty ||
+        Transaction.isCreditCardAccountName(trimmedAccount)) {
+      return false;
+    }
+    if (!AmountValidation.isValidAmountValue(amount)) {
+      return false;
+    }
+    final effectiveDate = date ?? _nowProvider();
+    if (_isFutureDate(effectiveDate)) {
+      return false;
+    }
+    final paymentTx = Transaction(
+      id: 'tx_ccpay_${DateTime.now().microsecondsSinceEpoch}',
+      title: 'Credit Card Payment',
+      amount: amount,
+      type: TransactionType.transfer,
+      category: Transaction.creditCardPaymentCategory,
+      icon: Transaction.iconForCategory(Transaction.creditCardPaymentCategory),
+      categoryColor:
+          Transaction.colorForCategory(Transaction.creditCardPaymentCategory),
+      date: effectiveDate,
+      note: note.trim(),
+      sourceAccount: trimmedAccount,
+      destinationAccount: Transaction.creditCardAccount,
+    );
+    return addTransaction(paymentTx, enforceBalanceValidation: true);
   }
 
   /// Delete transaction and adjust balance deterministically.
@@ -2191,12 +2605,24 @@ class AppState extends ChangeNotifier {
       }
     }
 
-    // Insufficient balance validation for cash outflows (expenses & investments)
-    if (enforceBalanceValidation && updatedTx.isCashOutflow) {
-      if (!canAffordOutflow(updatedTx.amount, excludeTransactionId: updatedTx.id)) {
-        debugPrint(
-            'Validation failed: Insufficient balance for updated outflow ${updatedTx.amount}');
-        return false;
+    // Insufficient balance validation for cash outflows & credit card payments
+    if (enforceBalanceValidation) {
+      if (updatedTx.isCreditCardPayment) {
+        if (!canAffordCreditCardPayment(
+          updatedTx.amount,
+          excludeTransactionId: updatedTx.id,
+        )) {
+          debugPrint(
+              'Validation failed: Insufficient cash/bank balance for updated credit card payment ${updatedTx.amount}');
+          return false;
+        }
+      } else if (updatedTx.isCashOutflow && !updatedTx.isCreditCardExpense) {
+        if (!canAffordOutflow(updatedTx.amount,
+            excludeTransactionId: updatedTx.id)) {
+          debugPrint(
+              'Validation failed: Insufficient balance for updated outflow ${updatedTx.amount}');
+          return false;
+        }
       }
     }
 
@@ -3935,6 +4361,7 @@ class AppState extends ChangeNotifier {
         savingsGoals: _savingsGoals,
         intensity: _roastIntensity,
         language: _selectedLanguage,
+        currencySymbol: currencySymbol,
         recentRoastIds: _recentRoastIds,
         referenceDate: _nowProvider(),
       );
@@ -3952,6 +4379,7 @@ class AppState extends ChangeNotifier {
       previousRoastText: _cachedRoast?.text,
       previousRoastId: _cachedRoast?.id,
       language: _selectedLanguage,
+      currencySymbol: currencySymbol,
       recentRoastIds: _recentRoastIds,
       referenceDate: _nowProvider(),
     );
@@ -3966,6 +4394,7 @@ class AppState extends ChangeNotifier {
       savingsGoals: _savingsGoals,
       intensity: _roastIntensity,
       language: _selectedLanguage,
+      currencySymbol: currencySymbol,
       referenceDate: _nowProvider(),
     );
     if (matching.isNotEmpty) {
@@ -4124,6 +4553,7 @@ class AppState extends ChangeNotifier {
         userConsentedToDataAnalysis: _userConsentedToDataAnalysis,
         userMascot: _selectedMascot,
         conversationHistory: _chatMessages,
+        currency: selectedCurrency,
       );
       if ((aiMsg.actionButtons ?? const [])
           .contains('Grant Permission & Analyze')) {
@@ -4211,6 +4641,7 @@ class AppState extends ChangeNotifier {
         userConsentedToDataAnalysis: _userConsentedToDataAnalysis,
         userMascot: _selectedMascot,
         conversationHistory: _chatMessages,
+        currency: selectedCurrency,
       );
       _chatMessages.add(aiMsg);
     } catch (e) {

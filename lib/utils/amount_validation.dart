@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../theme/app_theme.dart';
+import 'app_currency.dart';
 
 /// Error categories produced when parsing and validating currency amounts.
 enum AmountValidationError {
@@ -121,8 +122,15 @@ class AmountValidation {
   /// enter > ₹1 crore and see an explicit limit message without absurd overflow.
   static const int maxFormatterIntegerDigits = 12;
 
-  static const String exceedsMaxMessage =
-      'Amount cannot exceed ₹1,00,00,000 (₹1 crore).';
+  static String get exceedsMaxMessage => exceedsMaxMessageFor();
+
+  static String exceedsMaxMessageFor({AppCurrency? currency}) {
+    final c = currency ?? AppCurrencies.activeCurrency;
+    if (c.code == AppCurrencies.defaultCode) {
+      return 'Amount cannot exceed ₹1,00,00,000 (₹1 crore).';
+    }
+    return 'Amount cannot exceed ${formatIndianRupees(maxAmount, currency: c)}.';
+  }
 
   static final RegExp _strictDecimalPattern = RegExp(r'^(?:\d+(?:\.\d*)?|\.\d+)$');
   static final RegExp _signedNegativePattern = RegExp(r'^-\d*(?:\.\d*)?$');
@@ -156,14 +164,17 @@ class AmountValidation {
     String raw, {
     bool allowZero = false,
     double? historicalAllowedAmount,
+    AppCurrency? currency,
   }) {
+    final activeCurrency = currency ?? AppCurrencies.activeCurrency;
+    final zeroLabel = '${activeCurrency.symbol}0';
     final trimmed = raw.trim();
     if (trimmed.isEmpty) {
       return AmountParseResult.invalid(
         AmountValidationError.empty,
         allowZero
-            ? 'Please enter an amount of ₹0 or more.'
-            : 'Please enter an amount greater than ₹0!',
+            ? 'Please enter an amount of $zeroLabel or more.'
+            : 'Please enter an amount greater than $zeroLabel!',
       );
     }
 
@@ -181,7 +192,7 @@ class AmountValidation {
         AmountValidationError.nonPositive,
         allowZero
             ? 'Amount cannot be negative.'
-            : 'Please enter an amount greater than ₹0!',
+            : 'Please enter an amount greater than $zeroLabel!',
       );
     }
 
@@ -214,7 +225,7 @@ class AmountValidation {
     if (!allowZero && parsed <= 0) {
       return AmountParseResult.invalid(
         AmountValidationError.nonPositive,
-        'Please enter an amount greater than ₹0!',
+        'Please enter an amount greater than $zeroLabel!',
       );
     }
     if (allowZero && parsed < 0) {
@@ -231,7 +242,7 @@ class AmountValidation {
     if (parsed > maxAmount && !(matchesHistorical && historicalAllowedAmount > maxAmount)) {
       return AmountParseResult.invalid(
         AmountValidationError.exceedsMax,
-        exceedsMaxMessage,
+        exceedsMaxMessageFor(currency: activeCurrency),
       );
     }
 
@@ -291,45 +302,27 @@ class AmountValidation {
     return amount.toString();
   }
 
-  /// Formats a rupee amount using Indian numbering commas (e.g. ₹1,00,000).
-  static String formatIndianRupees(double amount) {
-    if (!amount.isFinite) return '₹0';
-    final isNeg = amount < 0;
-    final absVal = amount.abs();
-    final isWhole = (absVal - absVal.truncateToDouble()).abs() < 1e-9;
-    final raw = isWhole ? absVal.truncate().toString() : absVal.toStringAsFixed(2);
-    final parts = raw.split('.');
-    final intStr = parts[0];
-    String formattedInt;
-    if (intStr.length <= 3) {
-      formattedInt = intStr;
-    } else {
-      final lastThree = intStr.substring(intStr.length - 3);
-      var prefix = intStr.substring(0, intStr.length - 3);
-      final groups = <String>[];
-      while (prefix.length > 2) {
-        groups.insert(0, prefix.substring(prefix.length - 2));
-        prefix = prefix.substring(0, prefix.length - 2);
-      }
-      if (prefix.isNotEmpty) {
-        groups.insert(0, prefix);
-      }
-      formattedInt = '${groups.join(',')},$lastThree';
-    }
-    final prefix = isNeg ? '-₹' : '₹';
-    if (parts.length > 1) {
-      return '$prefix$formattedInt.${parts[1]}';
-    }
-    return '$prefix$formattedInt';
+  /// Formats an amount using the selected (or active) currency symbol and grouping.
+  static String formatIndianRupees(
+    double amount, {
+    AppCurrency? currency,
+    bool spaceAfterSymbol = false,
+  }) {
+    return AppCurrencies.formatAmount(
+      amount,
+      currency: currency,
+      spaceAfterSymbol: spaceAfterSymbol,
+    );
   }
 
-  /// Shows a soft confirmation dialog when [amount] is at or above ₹1,00,000,
+  /// Shows a soft confirmation dialog when [amount] is at or above [largeAmountConfirmationThreshold],
   /// unless [historicalAllowedAmount] matches the unchanged historical amount.
   static Future<bool> confirmLargeAmountIfNeeded(
     BuildContext context, {
     required double amount,
     required String itemLabel,
     double? historicalAllowedAmount,
+    AppCurrency? currency,
   }) async {
     if (!amount.isFinite || amount < largeAmountConfirmationThreshold) {
       return true;
@@ -340,7 +333,7 @@ class AmountValidation {
       return true;
     }
 
-    final formatted = formatIndianRupees(amount);
+    final formatted = formatIndianRupees(amount, currency: currency);
     final confirmed = await showDialog<bool>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.75),

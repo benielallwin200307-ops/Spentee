@@ -8,6 +8,7 @@ import '../models/budget.dart';
 import '../models/savings_goal.dart';
 import '../models/transaction.dart';
 import '../utils/amount_validation.dart';
+import '../utils/app_currency.dart';
 import 'add_transaction_screen.dart';
 import 'chat_history_screen.dart';
 import '../widgets/spentee_loading.dart';
@@ -367,12 +368,12 @@ class _ChatScreenState extends State<ChatScreen> {
               controller: amountController,
               keyboardType: TextInputType.number,
               style: const TextStyle(color: Colors.white, fontSize: 14),
-              decoration: const InputDecoration(
-                labelText: 'Target Amount (₹)',
-                labelStyle: TextStyle(color: AppTheme.primaryMint),
+              decoration: InputDecoration(
+                labelText: 'Target Amount (${state.currencySymbol})',
+                labelStyle: const TextStyle(color: AppTheme.primaryMint),
                 filled: true,
                 fillColor: AppTheme.bgSurface,
-                border: OutlineInputBorder(
+                border: const OutlineInputBorder(
                     borderRadius: BorderRadius.all(Radius.circular(12))),
               ),
             ),
@@ -401,15 +402,17 @@ class _ChatScreenState extends State<ChatScreen> {
               );
               state.addSavingsGoal(newGoal);
 
+              final amtStr =
+                  '${state.currencySymbol}${state.selectedCurrency.defaultSpaceAfterSymbol ? ' ' : ''}${amt.toStringAsFixed(0)}';
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
-                  content: Text('Savings Goal "$title" for ₹${amt.toStringAsFixed(0)} saved and actively tracked!'),
+                  content: Text('Savings Goal "$title" for $amtStr saved and actively tracked!'),
                   backgroundColor: AppTheme.bgSurface,
                   behavior: SnackBarBehavior.floating,
                 ),
               );
               state.sendUserChatMessage(
-                  'I set up a savings goal for $title of ₹${amt.toStringAsFixed(0)}. How should I pace my monthly savings?');
+                  'I set up a savings goal for $title of $amtStr. How should I pace my monthly savings?');
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: AppTheme.primaryMint,
@@ -487,12 +490,12 @@ class _ChatScreenState extends State<ChatScreen> {
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 inputFormatters: const [AmountTextInputFormatter()],
                 style: const TextStyle(color: Colors.white, fontSize: 14),
-                decoration: const InputDecoration(
-                  labelText: 'Monthly Limit (₹)',
-                  labelStyle: TextStyle(color: AppTheme.accentCyan),
+                decoration: InputDecoration(
+                  labelText: 'Monthly Limit (${state.currencySymbol})',
+                  labelStyle: const TextStyle(color: AppTheme.accentCyan),
                   filled: true,
                   fillColor: AppTheme.bgSurface,
-                  border: OutlineInputBorder(
+                  border: const OutlineInputBorder(
                       borderRadius: BorderRadius.all(Radius.circular(12))),
                 ),
               ),
@@ -507,14 +510,16 @@ class _ChatScreenState extends State<ChatScreen> {
             ElevatedButton(
               onPressed: () async {
                 final messenger = ScaffoldMessenger.of(context);
-                final validation =
-                    AmountValidation.parseAndValidate(amountController.text);
+                final validation = AmountValidation.parseAndValidate(
+                  amountController.text,
+                  currency: state.selectedCurrency,
+                );
                 if (!validation.isValid) {
                   messenger.showSnackBar(
                     SnackBar(
                       content: Text(
                         validation.errorMessage ??
-                            'Please enter a valid budget amount greater than ₹0',
+                            'Please enter a valid budget amount greater than ${state.currencySymbol}0',
                       ),
                       backgroundColor: AppTheme.accentPink,
                     ),
@@ -528,6 +533,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     ctx,
                     amount: amt,
                     itemLabel: 'monthly budget',
+                    currency: state.selectedCurrency,
                   );
                   if (!confirmed || !ctx.mounted) return;
                 }
@@ -547,7 +553,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 messenger.showSnackBar(
                   SnackBar(
                     content: Text(
-                      'Budget for $selectedCat set to ${AmountValidation.formatIndianRupees(amt)}!',
+                      'Budget for $selectedCat set to ${AmountValidation.formatIndianRupees(amt, currency: state.selectedCurrency)}!',
                     ),
                     backgroundColor: AppTheme.bgSurface,
                     behavior: SnackBarBehavior.floating,
@@ -2293,10 +2299,15 @@ class SuggestedPlanCard extends StatelessWidget {
 
   const SuggestedPlanCard({super.key, required this.planData});
 
-  static Map<String, dynamic> _safeSection(dynamic raw, String defaultLabel) {
+  static Map<String, dynamic> _safeSection(
+    dynamic raw,
+    String defaultLabel,
+    AppCurrency currency,
+  ) {
+    final zeroStr = AppCurrencies.formatAmount(0, currency: currency);
     if (raw is Map) {
       final label = raw['label']?.toString() ?? defaultLabel;
-      final amount = raw['amount']?.toString() ?? '₹0';
+      final amount = raw['amount']?.toString() ?? zeroStr;
       final percentVal = raw['percent'];
       final double ratio;
       if (percentVal is num) {
@@ -2312,17 +2323,18 @@ class SuggestedPlanCard extends StatelessWidget {
     }
     return {
       'label': defaultLabel,
-      'amount': '₹0',
+      'amount': zeroStr,
       'percent': 0.0,
     };
   }
 
   @override
   Widget build(BuildContext context) {
+    final activeCurrency = AppCurrencies.activeCurrency;
     final total = planData['total']?.toString() ?? 'Plan';
-    final needs = _safeSection(planData['needs'], 'Needs (50%)');
-    final wants = _safeSection(planData['wants'], 'Wants (30%)');
-    final savings = _safeSection(planData['savings'], 'Savings (20%)');
+    final needs = _safeSection(planData['needs'], 'Needs (50%)', activeCurrency);
+    final wants = _safeSection(planData['wants'], 'Wants (30%)', activeCurrency);
+    final savings = _safeSection(planData['savings'], 'Savings (20%)', activeCurrency);
 
     return Container(
       width: double.infinity,

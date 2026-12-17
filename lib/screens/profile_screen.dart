@@ -6,6 +6,7 @@ import '../services/auth_service.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../utils/amount_validation.dart';
+import '../utils/app_currency.dart';
 import 'about_screen.dart';
 import 'budget_management_screen.dart';
 import 'category_management_screen.dart';
@@ -19,12 +20,14 @@ import '../widgets/spentee_loading.dart';
 class ProfileScreen extends StatelessWidget {
   final GlobalKey? manageBudgetTourKey;
   final GlobalKey? categoriesTourKey;
+  final GlobalKey? openingBalanceTourKey;
   final VoidCallback? onReplayTour;
 
   const ProfileScreen({
     super.key,
     this.manageBudgetTourKey,
     this.categoriesTourKey,
+    this.openingBalanceTourKey,
     this.onReplayTour,
   });
 
@@ -282,15 +285,50 @@ class ProfileScreen extends StatelessWidget {
                   ),
                   const _CardDivider(),
                   _ProfileOptionTile(
+                    key: openingBalanceTourKey,
                     icon: Icons.savings_rounded,
                     iconBg: const Color(0xFF082E26),
                     iconColor: AppTheme.primaryMint,
                     title: 'Opening Balance',
                     subtitle: 'Starting cash baseline before logged transactions',
-                    trailingText:
-                        AmountValidation.formatIndianRupees(appState.openingBalance),
+                    trailingText: AmountValidation.formatIndianRupees(
+                      appState.openingBalance,
+                      currency: appState.selectedCurrency,
+                    ),
                     trailingTextColor: AppTheme.primaryMint,
                     onTap: () => _showOpeningBalanceSheet(context, appState),
+                  ),
+                  const _CardDivider(),
+                  _ProfileOptionTile(
+                    key: const ValueKey('profile_app_currency_tile'),
+                    icon: Icons.currency_exchange_rounded,
+                    iconBg: const Color(0xFF0A2A33),
+                    iconColor: const Color(0xFF00E5FF),
+                    title: 'App currency',
+                    subtitle: 'Choose the display currency used across Spentee',
+                    trailingText: appState.selectedCurrency.badgeLabel,
+                    trailingTextColor: AppTheme.primaryMint,
+                    onTap: () => _showCurrencySheet(context, appState),
+                  ),
+                  const _CardDivider(),
+                  _ProfileOptionTile(
+                    key: const ValueKey('profile_credit_card_tile'),
+                    icon: Icons.credit_card_rounded,
+                    iconBg: const Color(0xFF1A1633),
+                    iconColor: const Color(0xFFB388FF),
+                    title: 'I use a credit card.',
+                    subtitle: 'Track card spending and the amount you owe.',
+                    onTap: () => appState
+                        .setCreditCardEnabled(!appState.creditCardEnabled),
+                    trailing: Switch(
+                      key: const ValueKey('profile_credit_card_switch'),
+                      value: appState.creditCardEnabled,
+                      activeThumbColor: const Color(0xFF030B0C),
+                      activeTrackColor: AppTheme.primaryMint,
+                      inactiveThumbColor: const Color(0xFF88A8B6),
+                      inactiveTrackColor: const Color(0xFF0C2029),
+                      onChanged: (val) => appState.setCreditCardEnabled(val),
+                    ),
                   ),
                 ],
               ),
@@ -330,6 +368,48 @@ class ProfileScreen extends StatelessWidget {
                     trailingText: appState.selectedLanguage,
                     trailingTextColor: AppTheme.primaryMint,
                     onTap: () => _showLanguageSheet(context, appState),
+                  ),
+                  const _CardDivider(),
+                  _ProfileOptionTile(
+                    key: const ValueKey('profile_transaction_sounds_tile'),
+                    icon: Icons.volume_up_rounded,
+                    iconBg: const Color(0xFF0A2A33),
+                    iconColor: AppTheme.primaryMint,
+                    title: 'Transaction sounds',
+                    subtitle: 'Play confirmation tones after saving income or expenses',
+                    onTap: () => appState.setTransactionSoundsEnabled(
+                      !appState.transactionSoundsEnabled,
+                    ),
+                    trailing: Switch(
+                      key: const ValueKey('profile_transaction_sounds_switch'),
+                      value: appState.transactionSoundsEnabled,
+                      activeThumbColor: const Color(0xFF030B0C),
+                      activeTrackColor: AppTheme.primaryMint,
+                      inactiveThumbColor: const Color(0xFF88A8B6),
+                      inactiveTrackColor: const Color(0xFF0C2029),
+                      onChanged: (val) =>
+                          appState.setTransactionSoundsEnabled(val),
+                    ),
+                  ),
+                  const _CardDivider(),
+                  _ProfileOptionTile(
+                    key: const ValueKey('profile_snow_effect_tile'),
+                    icon: Icons.ac_unit_rounded,
+                    iconBg: const Color(0xFF0A2436),
+                    iconColor: const Color(0xFF80D8FF),
+                    title: 'Snow effect',
+                    subtitle: 'Subtle seasonal snowfall across screens',
+                    onTap: () => appState
+                        .setSnowEffectEnabled(!appState.snowEffectEnabled),
+                    trailing: Switch(
+                      key: const ValueKey('profile_snow_effect_switch'),
+                      value: appState.snowEffectEnabled,
+                      activeThumbColor: const Color(0xFF030B0C),
+                      activeTrackColor: AppTheme.primaryMint,
+                      inactiveThumbColor: const Color(0xFF88A8B6),
+                      inactiveTrackColor: const Color(0xFF0C2029),
+                      onChanged: (val) => appState.setSnowEffectEnabled(val),
+                    ),
                   ),
                   const _CardDivider(),
                   _ProfileOptionTile(
@@ -598,9 +678,9 @@ class ProfileScreen extends StatelessWidget {
                 style: TextStyle(color: Color(0xFF7A9BA8), fontSize: 13),
               ),
               const SizedBox(height: 18),
-              const Text(
-                'Opening Amount (₹)',
-                style: TextStyle(
+              Text(
+                'Opening Amount (${appState.currencySymbol})',
+                style: const TextStyle(
                   color: Color(0xFF90B0BC),
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
@@ -621,7 +701,7 @@ class ProfileScreen extends StatelessWidget {
                   fillColor: const Color(0xFF061418),
                   hintText: '0',
                   hintStyle: const TextStyle(color: Color(0xFF4C6B77)),
-                  prefixText: '₹ ',
+                  prefixText: '${appState.currencySymbol} ',
                   prefixStyle: const TextStyle(
                     color: AppTheme.primaryMint,
                     fontSize: 18,
@@ -649,6 +729,7 @@ class ProfileScreen extends StatelessWidget {
                       amountController.text,
                       allowZero: true,
                       historicalAllowedAmount: appState.openingBalance,
+                      currency: appState.selectedCurrency,
                     );
                     if (!validation.isValid) {
                       messenger.showSnackBar(
@@ -670,6 +751,7 @@ class ProfileScreen extends StatelessWidget {
                         amount: parsed,
                         itemLabel: 'opening balance',
                         historicalAllowedAmount: appState.openingBalance,
+                        currency: appState.selectedCurrency,
                       );
                       if (!confirmed || !ctx.mounted) return;
                     }
@@ -680,7 +762,7 @@ class ProfileScreen extends StatelessWidget {
                       messenger.showSnackBar(
                         SnackBar(
                           content: Text(
-                            'Opening balance updated to ${AmountValidation.formatIndianRupees(parsed)}',
+                            'Opening balance updated to ${AmountValidation.formatIndianRupees(parsed, currency: appState.selectedCurrency)}',
                             style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
                           backgroundColor: const Color(0xFF092E27),
@@ -1010,6 +1092,132 @@ class ProfileScreen extends StatelessWidget {
                     ),
                   );
                 }),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  // --- MODAL: App Currency Picker ---
+  void _showCurrencySheet(BuildContext context, AppState appState) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF0A181D),
+      barrierColor: Colors.black.withValues(alpha: 0.7),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1E3842),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'App currency',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Select the currency code and symbol shown across Spentee.',
+                  style: TextStyle(color: Color(0xFF7A9BA8), fontSize: 13),
+                ),
+                const SizedBox(height: 14),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.of(ctx).size.height * 0.55,
+                  ),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: AppCurrencies.supported.map((currency) {
+                        final isSelected =
+                            appState.currencyCode == currency.code;
+                        return InkWell(
+                          key: ValueKey('currency_option_${currency.code}'),
+                          onTap: () {
+                            appState.setCurrency(currency.code);
+                            Navigator.pop(ctx);
+                            final messenger = ScaffoldMessenger.of(context);
+                            messenger.clearSnackBars();
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'App currency updated to ${currency.badgeLabel}',
+                                ),
+                                backgroundColor: const Color(0xFF092E27),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                          },
+                          borderRadius: BorderRadius.circular(14),
+                          child: Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 14,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? const Color(0xFF082B24)
+                                  : const Color(0xFF06151B),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: isSelected
+                                    ? AppTheme.primaryMint
+                                    : const Color(0xFF122C38),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    currency.pickerLabel,
+                                    style: TextStyle(
+                                      color: isSelected
+                                          ? AppTheme.primaryMint
+                                          : Colors.white,
+                                      fontSize: 14.5,
+                                      fontWeight: isSelected
+                                          ? FontWeight.w800
+                                          : FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                if (isSelected)
+                                  const Icon(
+                                    Icons.check_circle_rounded,
+                                    color: AppTheme.primaryMint,
+                                    size: 20,
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -1427,6 +1635,7 @@ class _ProfileOptionTile extends StatelessWidget {
   final String subtitle;
   final String? trailingText;
   final Color? trailingTextColor;
+  final Widget? trailing;
   final VoidCallback onTap;
 
   const _ProfileOptionTile({
@@ -1438,6 +1647,7 @@ class _ProfileOptionTile extends StatelessWidget {
     required this.subtitle,
     this.trailingText,
     this.trailingTextColor,
+    this.trailing,
     required this.onTap,
   });
 
@@ -1483,22 +1693,26 @@ class _ProfileOptionTile extends StatelessWidget {
                 ],
               ),
             ),
-            if (trailingText != null) ...[
-              Text(
-                trailingText!,
-                style: TextStyle(
-                  color: trailingTextColor ?? AppTheme.primaryMint,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
+            if (trailing != null)
+              trailing!
+            else ...[
+              if (trailingText != null) ...[
+                Text(
+                  trailingText!,
+                  style: TextStyle(
+                    color: trailingTextColor ?? AppTheme.primaryMint,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
+                const SizedBox(width: 4),
+              ],
+              const Icon(
+                Icons.chevron_right_rounded,
+                color: Color(0xFF5B7D8C),
+                size: 20,
               ),
-              const SizedBox(width: 4),
             ],
-            const Icon(
-              Icons.chevron_right_rounded,
-              color: Color(0xFF5B7D8C),
-              size: 20,
-            ),
           ],
         ),
       ),

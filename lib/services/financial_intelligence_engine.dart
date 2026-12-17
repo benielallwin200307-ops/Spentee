@@ -8,6 +8,7 @@ import '../models/lent_borrowed_record.dart';
 import 'financial_calculator.dart';
 import 'roast_engine.dart';
 import 'sensitive_spending_classifier.dart';
+import '../utils/app_currency.dart';
 
 /// Represents a deterministic financial calculation result over a specific dataset and period.
 class FinancialAuditSummary {
@@ -186,6 +187,8 @@ class FinancialIntelligenceEngine {
   FinancialIntelligenceEngine._();
   static final FinancialIntelligenceEngine instance =
       FinancialIntelligenceEngine._();
+
+  AppCurrency _evalCurrency = AppCurrencies.activeCurrency;
 
   // ───────────────────────────────────────────────────────────────────────────
   // 1. DETERMINISTIC TRANSACTION CLASSIFICATION HELPERS
@@ -1083,6 +1086,87 @@ class FinancialIntelligenceEngine {
     RoastIntensity roastIntensity = RoastIntensity.savage,
     String? previousRoastText,
     DateTime? referenceDate,
+    AppCurrency? currency,
+  }) {
+    final activeCurrency = currency ?? AppCurrencies.activeCurrency;
+    final previousCurrency = _evalCurrency;
+    _evalCurrency = activeCurrency;
+    try {
+      final raw = _evaluateQueryInternal(
+        query: query,
+        transactions: transactions,
+        budgets: budgets,
+        savingsGoals: savingsGoals,
+        userConsented: userConsented,
+        debts: debts,
+        availableBalance: availableBalance,
+        recentRoastIds: recentRoastIds,
+        language: language,
+        roastIntensity: roastIntensity,
+        previousRoastText: previousRoastText,
+        referenceDate: referenceDate,
+      );
+      if (raw == null || activeCurrency.code == AppCurrencies.defaultCode) {
+        return raw;
+      }
+      return _applyCurrencyToResponse(raw, activeCurrency);
+    } finally {
+      _evalCurrency = previousCurrency;
+    }
+  }
+
+  static dynamic _localizePlanValue(dynamic value, AppCurrency currency) {
+    if (value is String) {
+      return AppCurrencies.applyCurrencySymbolToText(value, currency: currency);
+    }
+    if (value is Map) {
+      return value.map<String, dynamic>(
+        (k, v) => MapEntry(k.toString(), _localizePlanValue(v, currency)),
+      );
+    }
+    if (value is List) {
+      return value.map((e) => _localizePlanValue(e, currency)).toList();
+    }
+    return value;
+  }
+
+  static FinancialEngineResponse _applyCurrencyToResponse(
+    FinancialEngineResponse raw,
+    AppCurrency currency,
+  ) {
+    return FinancialEngineResponse(
+      text: AppCurrencies.applyCurrencySymbolToText(raw.text, currency: currency),
+      handled: raw.handled,
+      actionButtons: raw.actionButtons
+          .map((b) => AppCurrencies.applyCurrencySymbolToText(b, currency: currency))
+          .toList(),
+      hasPlanCard: raw.hasPlanCard,
+      planData: raw.planData == null
+          ? null
+          : Map<String, dynamic>.from(
+              _localizePlanValue(raw.planData, currency) as Map,
+            ),
+      needsConsent: raw.needsConsent,
+      isAmbiguous: raw.isAmbiguous,
+      suggestedSavingsAmount: raw.suggestedSavingsAmount,
+      suggestedSavingsTitle: raw.suggestedSavingsTitle,
+      generatedRoastId: raw.generatedRoastId,
+    );
+  }
+
+  FinancialEngineResponse? _evaluateQueryInternal({
+    required String query,
+    required List<Transaction> transactions,
+    required List<Budget> budgets,
+    required List<SavingsGoal> savingsGoals,
+    required bool userConsented,
+    List<LentBorrowedRecord> debts = const [],
+    double? availableBalance,
+    List<String> recentRoastIds = const [],
+    String language = 'English',
+    RoastIntensity roastIntensity = RoastIntensity.savage,
+    String? previousRoastText,
+    DateTime? referenceDate,
   }) {
     final now = referenceDate ?? DateTime.now();
     final q = query.trim().toLowerCase();
@@ -1133,6 +1217,7 @@ class FinancialIntelligenceEngine {
         recentRoastIds: recentRoastIds,
         previousRoastText: previousRoastText,
         language: language,
+        currencySymbol: _evalCurrency.symbol,
         intensity: roastIntensity,
         referenceDate: now,
       );
@@ -2975,7 +3060,9 @@ class FinancialIntelligenceEngine {
       return null;
     }
 
-    final match = RegExp(r'(?:₹|rs\.?|inr\s*)?(\d{2,7})').firstMatch(q);
+    final match = RegExp(
+      r'(?:₹|rs\.?|inr|ca\$|a\$|s\$|\$|£|€|usd|gbp|eur|aed|cad|aud|sgd|د\.إ\s*)?(\d{2,7})',
+    ).firstMatch(q);
     if (match != null) {
       final amt = double.tryParse(match.group(1) ?? '');
       if (amt != null && amt > 0) {
@@ -2996,9 +3083,20 @@ class FinancialIntelligenceEngine {
     if (yearMatch != null) {
       final before = q.substring(0, yearMatch.start).trimRight();
       final isCurrencyAmount = before.endsWith('₹') ||
+          before.endsWith('\$') ||
+          before.endsWith('£') ||
+          before.endsWith('€') ||
+          before.endsWith('د.إ') ||
           before.endsWith('rs') ||
           before.endsWith('rs.') ||
           before.endsWith('inr') ||
+          before.endsWith('usd') ||
+          before.endsWith('gbp') ||
+          before.endsWith('eur') ||
+          before.endsWith('aed') ||
+          before.endsWith('cad') ||
+          before.endsWith('aud') ||
+          before.endsWith('sgd') ||
           before.endsWith('save') ||
           before.endsWith('rupees');
       final year = int.tryParse(yearMatch.group(1)!);

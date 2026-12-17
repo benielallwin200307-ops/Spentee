@@ -6,6 +6,7 @@ import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
 import '../widgets/spentee_loading.dart';
 import '../widgets/transaction_details_modal.dart';
+import '../utils/app_currency.dart';
 import 'edit_transaction_screen.dart';
 import 'insights_screen.dart';
 
@@ -59,36 +60,13 @@ class CategoryBreakdownScreen extends StatelessWidget {
     }
   }
 
-  /// Format currency with standard Indian Rupee representation (e.g. ₹ 41,606)
-  String _formatINR(double amount) {
-    if (amount <= 0 && amount > -0.01) return '₹ 0';
-    final isNegative = amount < 0;
-    final absAmount = amount.abs();
-    final intPart = absAmount.truncate();
-    final hasDecimals = (absAmount - intPart) >= 0.01;
-    final decPart = hasDecimals ? (absAmount - intPart).toStringAsFixed(2).substring(1) : '';
-
-    final str = intPart.toString();
-    String formatted;
-    if (str.length <= 3) {
-      formatted = str;
-    } else {
-      final lastThree = str.substring(str.length - 3);
-      final remaining = str.substring(0, str.length - 3);
-      final buffer = StringBuffer();
-
-      for (int i = 0; i < remaining.length; i++) {
-        if (i > 0 && (remaining.length - i) % 2 == 0) {
-          buffer.write(',');
-        }
-        buffer.write(remaining[i]);
-      }
-      buffer.write(',');
-      buffer.write(lastThree);
-      formatted = buffer.toString();
-    }
-
-    return '${isNegative ? '-' : ''}₹ $formatted$decPart';
+  /// Format currency using selected app currency representation.
+  String _formatINR(double amount, [AppCurrency? currency]) {
+    return AppCurrencies.formatAmount(
+      amount,
+      currency: currency,
+      spaceAfterSymbol: true,
+    );
   }
 
   /// Check whether transaction matches the selected period

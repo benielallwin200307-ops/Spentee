@@ -37,17 +37,17 @@ class AppConfig {
       'Spentee AI provides general financial information and spending insights for educational purposes only, not certified financial, investment, or tax advice.';
 
   /// Dynamic version string configurable at compile-time via --dart-define=APP_VERSION=...
-  /// Defaults to canonical pubspec version 1.0.2.
+  /// Defaults to canonical pubspec version 1.0.3.
   static String version = const String.fromEnvironment(
     'APP_VERSION',
-    defaultValue: '1.0.2',
+    defaultValue: '1.0.3',
   );
 
   /// Dynamic build number configurable at compile-time via --dart-define=APP_BUILD_NUMBER=...
-  /// Defaults to 11 (matching pubspec.yaml version 1.0.2+11).
+  /// Defaults to 12 (matching pubspec.yaml version 1.0.3+12).
   static String buildNumber = const String.fromEnvironment(
     'APP_BUILD_NUMBER',
-    defaultValue: '11',
+    defaultValue: '12',
   );
 
   /// Storage architecture.

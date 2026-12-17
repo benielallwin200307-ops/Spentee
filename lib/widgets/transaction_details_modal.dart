@@ -328,8 +328,12 @@ class TransactionDetailsModal extends StatelessWidget {
                   if (tx.sourceAccount != null && tx.sourceAccount!.isNotEmpty) ...[
                     const Divider(color: Color(0xFF142F38), height: 20),
                     _buildDetailRow(
-                      icon: Icons.account_balance_wallet_rounded,
-                      label: 'From Account',
+                      icon: Transaction.isCreditCardAccountName(tx.sourceAccount)
+                          ? Icons.credit_card_rounded
+                          : Icons.account_balance_wallet_rounded,
+                      label: tx.type == TransactionType.expense
+                          ? 'Payment Method'
+                          : 'From Account',
                       value: tx.sourceAccount!,
                     ),
                   ],

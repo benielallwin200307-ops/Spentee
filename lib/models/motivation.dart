@@ -1,3 +1,5 @@
+import '../utils/app_currency.dart';
+
 /// The 20 core financial motivation themes covered by Spentee.
 enum MotivationTheme {
   spendingDiscipline,
@@ -107,12 +109,15 @@ class MotivationItem {
     return true;
   }
 
-  MotivationItem populate(Map<String, String> placeholders) {
+  MotivationItem populate(Map<String, String> placeholders, {String? currencySymbol}) {
     String formatted = text;
     placeholders.forEach((key, val) {
       formatted = formatted.replaceAll('{$key}', val);
     });
-    formatted = formatted.replaceAll('%%', '%').replaceAll('₹₹', '₹');
+    formatted = AppCurrencies.applyCurrencySymbolToText(
+      formatted.replaceAll('%%', '%'),
+      symbolOverride: currencySymbol,
+    );
     return MotivationItem(
       id: id,
       language: language,

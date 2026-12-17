@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'transaction.dart';
 import '../services/financial_calculator.dart';
+import '../utils/app_currency.dart';
 
 /// Budget status outcome at month end or when reviewing a monthly cycle.
 enum MonthlyBudgetOutcome {
@@ -198,35 +199,9 @@ class Budget {
     return 'b_cycle_${monthKey(year, month)}_$encodedCat';
   }
 
-  /// Format amount using Indian rupee grouping (e.g. ₹6,000, ₹1,50,000).
-  static String formatRupees(double amount) {
-    final isNeg = amount < -0.005;
-    final absVal = amount.abs();
-    final hasDecimals = (absVal - absVal.truncateToDouble()) >= 0.01 &&
-        (absVal.toStringAsFixed(2) != '${absVal.truncate()}.00');
-    final intPart = hasDecimals ? absVal.truncate() : absVal.round();
-    final str = intPart.toString();
-
-    String formattedInt;
-    if (str.length <= 3) {
-      formattedInt = str;
-    } else {
-      final lastThree = str.substring(str.length - 3);
-      final remaining = str.substring(0, str.length - 3);
-      final buffer = StringBuffer();
-      for (int i = 0; i < remaining.length; i++) {
-        if (i > 0 && (remaining.length - i) % 2 == 0) {
-          buffer.write(',');
-        }
-        buffer.write(remaining[i]);
-      }
-      buffer.write(',');
-      buffer.write(lastThree);
-      formattedInt = buffer.toString();
-    }
-
-    final decPart = hasDecimals ? '.${absVal.toStringAsFixed(2).split('.')[1]}' : '';
-    return '${isNeg ? '-' : ''}₹$formattedInt$decPart';
+  /// Format amount using active (or supplied) currency symbol and grouping.
+  static String formatRupees(double amount, {AppCurrency? currency}) {
+    return AppCurrencies.formatAmount(amount, currency: currency);
   }
 
   /// Creates an independent copy of this category limit for [targetYear]/[targetMonth].

@@ -9,6 +9,7 @@ import '../utils/date_restriction.dart';
 import '../utils/amount_validation.dart';
 import '../widgets/spentee_loading.dart';
 import '../widgets/insufficient_balance_dialog.dart';
+import '../services/transaction_sound_service.dart';
 
 /// Screen 8 — Redesigned Add Transaction Screen
 /// Matches the reference UI with custom numeric keypad, category/date/note cards,
@@ -33,15 +34,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   String _note = '';
   bool _isSaving = false;
 
-  static const List<String> _accountOptions = [
-    'Primary Bank Account',
-    'Savings Account',
-    'Cash / Wallet',
-    'Secondary Bank Account',
-  ];
-
-  String _sourceAccount = 'Primary Bank Account';
-  String _destinationAccount = 'Savings Account';
+  String _sourceAccount = AppState.cashAndBankAccounts.first;
+  String _destinationAccount = AppState.cashAndBankAccounts.first;
+  String? _expensePaymentMethod;
 
   static final List<CategoryItem> _transferCategories = [
     CategoryItem(
@@ -131,6 +126,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   void initState() {
     super.initState();
     _selectedType = widget.initialType;
+    TransactionSoundService.instance.prewarm();
   }
 
   List<CategoryItem> _categoriesForType(AppState appState) {
@@ -574,6 +570,137 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     );
   }
 
+  void _showExpensePaymentMethodPicker() {
+    final options = <({String? value, String label, String subtitle, IconData icon, Color color})>[
+      (
+        value: null,
+        label: 'Cash / Bank',
+        subtitle: 'Deducts from your cash & bank balance',
+        icon: Icons.account_balance_wallet_rounded,
+        color: AppTheme.primaryMint,
+      ),
+      (
+        value: Transaction.creditCardAccount,
+        label: 'Credit card',
+        subtitle: 'Adds to credit card amount owed',
+        icon: Icons.credit_card_rounded,
+        color: const Color(0xFFB388FF),
+      ),
+    ];
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF071319),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1E3842),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                const Text(
+                  'Select Payment Method',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                ...options.map((opt) {
+                  final isSelected = _expensePaymentMethod == opt.value;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () {
+                        setState(() {
+                          _expensePaymentMethod = opt.value;
+                        });
+                        Navigator.pop(ctx);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 13),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? AppTheme.primaryMint.withValues(alpha: 0.12)
+                              : const Color(0xFF0C1F26),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isSelected
+                                ? AppTheme.primaryMint
+                                : const Color(0xFF14353F),
+                            width: 1.2,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(opt.icon, color: opt.color, size: 20),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    opt.label,
+                                    style: TextStyle(
+                                      color: isSelected
+                                          ? Colors.white
+                                          : const Color(0xFFCFDEE3),
+                                      fontSize: 14,
+                                      fontWeight: isSelected
+                                          ? FontWeight.w700
+                                          : FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    opt.subtitle,
+                                    style: const TextStyle(
+                                      color: Color(0xFF6C8C98),
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (isSelected)
+                              const Icon(
+                                Icons.check_circle_rounded,
+                                color: AppTheme.primaryMint,
+                                size: 18,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   void _showAccountPicker(bool isSource) {
     showModalBottomSheet<void>(
       context: context,
@@ -610,7 +737,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                ..._accountOptions.map((acc) {
+                ...AppState.cashAndBankAccounts.map((acc) {
                   final isSelected = isSource
                       ? _sourceAccount == acc
                       : _destinationAccount == acc;
@@ -713,10 +840,16 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   Future<void> _onSave() async {
     if (_isSaving) return;
 
-    final validation = AmountValidation.parseAndValidate(_amountStr);
+    final appState = AppStateScope.of(context);
+    final activeCurrency = appState.selectedCurrency;
+    final validation = AmountValidation.parseAndValidate(
+      _amountStr,
+      currency: activeCurrency,
+    );
     if (!validation.isValid) {
       _showErrorSnackBar(
-        validation.errorMessage ?? 'Please enter an amount greater than ₹0!',
+        validation.errorMessage ??
+            'Please enter an amount greater than ${activeCurrency.symbol}0!',
       );
       return;
     }
@@ -729,7 +862,6 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       return;
     }
 
-    final appState = AppStateScope.of(context);
     final activeCat = _resolveCategory(appState);
     final isInvestment = _selectedType == TransactionType.transfer &&
         Transaction.isInvestmentCategory(activeCat.name);
@@ -740,8 +872,13 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       return;
     }
 
-    // Revalidate available balance immediately before saving for cash outflows (expenses & investments)
-    final isCashOutflow = _selectedType == TransactionType.expense || isInvestment;
+    // Revalidate available balance immediately before saving for cash outflows (cash/bank expenses & investments)
+    final isCreditCardExpense = _selectedType == TransactionType.expense &&
+        appState.creditCardEnabled &&
+        Transaction.isCreditCardAccountName(_expensePaymentMethod);
+    final isCashOutflow =
+        (_selectedType == TransactionType.expense && !isCreditCardExpense) ||
+            isInvestment;
     if (isCashOutflow) {
       if (!appState.canAffordOutflow(parsedAmount)) {
         await InsufficientBalanceDialog.show(
@@ -784,8 +921,12 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
         categoryColor: activeCat.color,
         date: _selectedDate,
         note: _note.trim(),
-        sourceAccount:
-            _selectedType == TransactionType.transfer ? _sourceAccount : null,
+        sourceAccount: _selectedType == TransactionType.transfer
+            ? _sourceAccount
+            : (_selectedType == TransactionType.expense &&
+                    appState.creditCardEnabled
+                ? _expensePaymentMethod
+                : null),
         destinationAccount: isOwnAccount ? _destinationAccount : null,
       );
 
@@ -815,6 +956,11 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
         _isSaving = false;
       });
 
+      TransactionSoundService.instance.playForSavedTransaction(
+        _selectedType,
+        enabled: appState.transactionSoundsEnabled,
+      );
+
       final displayTypeLabel = _selectedType == TransactionType.expense
           ? 'Expense'
           : _selectedType == TransactionType.income
@@ -833,7 +979,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                   color: AppTheme.primaryMint, size: 20),
               const SizedBox(width: 10),
               Text(
-                'Saved ₹${parsedAmount.toStringAsFixed(parsedAmount.truncateToDouble() == parsedAmount ? 0 : 2)} $displayTypeLabel!',
+                'Saved ${activeCurrency.symbol}${activeCurrency.defaultSpaceAfterSymbol ? ' ' : ''}${parsedAmount.toStringAsFixed(parsedAmount.truncateToDouble() == parsedAmount ? 0 : 2)} $displayTypeLabel!',
                 style: const TextStyle(
                     color: Colors.white, fontWeight: FontWeight.w700),
               ),
@@ -1112,12 +1258,15 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                                 ),
                               ),
                               alignment: Alignment.center,
-                              child: const Text(
-                                '₹',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w700,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  appState.currencySymbol,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
                             ),
@@ -1194,6 +1343,35 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                       value: activeCat.name,
                       onTap: () => _showCategoryPicker(appState),
                     ),
+
+                    if (_selectedType == TransactionType.expense &&
+                        appState.creditCardEnabled) ...[
+                      const SizedBox(height: 10),
+                      _buildDetailCard(
+                        icon: Transaction.isCreditCardAccountName(
+                                _expensePaymentMethod)
+                            ? Icons.credit_card_rounded
+                            : Icons.account_balance_wallet_rounded,
+                        iconColor: Transaction.isCreditCardAccountName(
+                                _expensePaymentMethod)
+                            ? const Color(0xFFB388FF)
+                            : AppTheme.primaryMint,
+                        badgeBgColor: Transaction.isCreditCardAccountName(
+                                _expensePaymentMethod)
+                            ? const Color(0xFF1A1633)
+                            : const Color(0xFF0A2B26),
+                        badgeBorderColor: Transaction.isCreditCardAccountName(
+                                _expensePaymentMethod)
+                            ? const Color(0xFF42347A)
+                            : const Color(0xFF145247),
+                        label: 'Payment Method',
+                        value: Transaction.isCreditCardAccountName(
+                                _expensePaymentMethod)
+                            ? 'Credit card'
+                            : (_expensePaymentMethod ?? 'Cash / Bank'),
+                        onTap: _showExpensePaymentMethodPicker,
+                      ),
+                    ],
 
                     if (_selectedType == TransactionType.transfer) ...[
                       const SizedBox(height: 10),

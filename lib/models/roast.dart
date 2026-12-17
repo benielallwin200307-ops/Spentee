@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../utils/app_currency.dart';
 
 /// Intensity levels for humorous financial roasts.
 enum RoastIntensity {
@@ -86,13 +87,16 @@ class RoastItem {
   }
 
   /// Returns a new RoastItem with placeholders like {amount}, {category}, {period}, {percentage}, {budget_remaining} replaced.
-  RoastItem populate(Map<String, String> placeholders) {
+  RoastItem populate(Map<String, String> placeholders, {String? currencySymbol}) {
     String formatted = text;
     placeholders.forEach((key, val) {
       formatted = formatted.replaceAll('{$key}', val);
     });
     // Defensively prevent accidental double symbol artifacts like '48%%' or '₹₹5,000'.
-    formatted = formatted.replaceAll('%%', '%').replaceAll('₹₹', '₹');
+    formatted = AppCurrencies.applyCurrencySymbolToText(
+      formatted.replaceAll('%%', '%'),
+      symbolOverride: currencySymbol,
+    );
     return copyWith(text: formatted);
   }
 

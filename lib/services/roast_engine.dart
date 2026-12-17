@@ -8,6 +8,7 @@ import 'notification_history_store.dart';
 import 'notification_insights_engine.dart';
 import 'roast_library.dart';
 import 'sensitive_spending_classifier.dart';
+import '../utils/app_currency.dart';
 
 /// Computed financial intelligence metrics used to power personalized, rule-based roasts.
 class RoastCalculationData {
@@ -94,15 +95,14 @@ class RoastCalculationData {
   });
 
   /// Formats currency with commas and proper precision (e.g. ₹3,200).
-  static String formatCurrency(double amount, {String symbol = '₹'}) {
-    final isInt = amount.truncateToDouble() == amount;
-    final numStr = isInt ? amount.toInt().toString() : amount.toStringAsFixed(2);
-    final parts = numStr.split('.');
-    final integerPart = parts[0];
-    final regex = RegExp(r'(\d+?)(?=(\d{3})+(?!\d))');
-    final withCommas = integerPart.replaceAllMapped(regex, (Match m) => '${m[1]},');
-    final formatted = parts.length > 1 ? '$withCommas.${parts[1]}' : withCommas;
-    return '$symbol$formatted';
+  static String formatCurrency(double amount, {String? symbol}) {
+    final active = AppCurrencies.activeCurrency;
+    final effectiveSymbol = symbol ?? active.symbol;
+    return AppCurrencies.formatAmount(
+      amount,
+      currency: effectiveSymbol == active.symbol ? active : null,
+      symbolOverride: effectiveSymbol,
+    );
   }
 
   /// Identifies transfer transactions that must NOT be counted as expenses or income.
@@ -360,7 +360,7 @@ class DynamicRoastEngine {
     List<NotificationHistoryEntry> history = const [],
     NotificationRepetitionPolicy policy = NotificationRepetitionPolicy.standard,
     String language = 'English',
-    String currencySymbol = '₹',
+    String? currencySymbol,
     RoastIntensity intensity = RoastIntensity.savage,
     DateTime? referenceDate,
   }) {
@@ -369,6 +369,7 @@ class DynamicRoastEngine {
     }
     final now = referenceDate ?? DateTime.now();
     final canonLang = RoastLibrary.normalizeLanguage(language);
+    final effectiveSymbol = currencySymbol ?? AppCurrencies.activeCurrency.symbol;
 
     if (history.isNotEmpty) {
       final candidates = getMatchingRoasts(
@@ -376,7 +377,7 @@ class DynamicRoastEngine {
         budgets: budgets,
         savingsGoals: savingsGoals,
         language: canonLang,
-        currencySymbol: currencySymbol,
+        currencySymbol: effectiveSymbol,
         intensity: intensity,
         referenceDate: now,
       );
@@ -412,7 +413,7 @@ class DynamicRoastEngine {
       previousRoastId: previousRoastId,
       recentRoastIds: recentRoastIds,
       language: canonLang,
-      currencySymbol: currencySymbol,
+      currencySymbol: effectiveSymbol,
       intensity: intensity,
       referenceDate: now,
     );
@@ -428,18 +429,19 @@ class DynamicRoastEngine {
     String? previousRoastId,
     List<String>? recentRoastIds,
     String language = 'English',
-    String currencySymbol = '₹',
+    String? currencySymbol,
     RoastIntensity intensity = RoastIntensity.savage,
     DateTime? referenceDate,
   }) {
     final canonLang = RoastLibrary.normalizeLanguage(language);
+    final effectiveSymbol = currencySymbol ?? AppCurrencies.activeCurrency.symbol;
 
     final candidateRoasts = getMatchingRoasts(
       transactions: transactions,
       budgets: budgets,
       savingsGoals: savingsGoals,
       language: canonLang,
-      currencySymbol: currencySymbol,
+      currencySymbol: effectiveSymbol,
       intensity: intensity,
       referenceDate: referenceDate,
     );
@@ -513,11 +515,12 @@ class DynamicRoastEngine {
     List<Budget> budgets = const [],
     List<SavingsGoal> savingsGoals = const [],
     String language = 'English',
-    String currencySymbol = '₹',
+    String? currencySymbol,
     RoastIntensity intensity = RoastIntensity.savage,
     DateTime? referenceDate,
   }) {
     final canonLang = RoastLibrary.normalizeLanguage(language);
+    final effectiveSymbol = currencySymbol ?? AppCurrencies.activeCurrency.symbol;
     final effectiveNow = referenceDate ?? DateTime.now();
     final langStaticRoasts = RoastLibrary.getRoastsForLanguage(canonLang, intensity: intensity);
     final templates = RoastLibrary.getDataDrivenTemplates(canonLang, intensity: intensity);
@@ -572,7 +575,7 @@ class DynamicRoastEngine {
 
     // Helper to format currency
     String fmt(double amt) =>
-        RoastCalculationData.formatCurrency(amt, symbol: currencySymbol);
+        RoastCalculationData.formatCurrency(amt, symbol: effectiveSymbol);
 
     // ── Priority 1: Budget Overrun & Warnings (Sensitive categories excluded) ──
     final activePeriodBudgets = budgets
@@ -1131,7 +1134,8 @@ class DynamicRoastEngine {
       for (final tmpl in matchingTemplates) {
         if (tmpl.hasAllPlaceholdersFor(placeholders) &&
             !candidates.any((c) => c.id == tmpl.id)) {
-          final populated = tmpl.populate(placeholders);
+          final populated =
+              tmpl.populate(placeholders, currencySymbol: effectiveSymbol);
           if (isSafeForCurrentSpendState(populated)) {
             candidates.add(populated);
           }
@@ -1143,7 +1147,8 @@ class DynamicRoastEngine {
         if (r.situation == sit &&
             r.hasAllPlaceholdersFor(placeholders) &&
             !candidates.any((c) => c.id == r.id)) {
-          final populated = r.populate(placeholders);
+          final populated =
+              r.populate(placeholders, currencySymbol: effectiveSymbol);
           if (isSafeForCurrentSpendState(populated)) {
             candidates.add(populated);
           }
@@ -1167,6 +1172,14 @@ class DynamicRoastEngine {
           .where((r) =>
               neutralSituations.contains(r.situation) &&
               isSafeForCurrentSpendState(r))
+          .map(
+            (r) => r.copyWith(
+              text: AppCurrencies.applyCurrencySymbolToText(
+                r.text,
+                symbolOverride: effectiveSymbol,
+              ),
+            ),
+          )
           .toList();
       if (safeFallbacks.isNotEmpty) {
         candidates.addAll(safeFallbacks);

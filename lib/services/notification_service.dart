@@ -14,6 +14,7 @@ import 'notification_insights_engine.dart';
 import 'roast_engine.dart';
 import 'roast_library.dart';
 import 'sensitive_spending_classifier.dart';
+import '../utils/app_currency.dart';
 
 /// Notification IDs — keep them stable so cancel works correctly.
 class NotifId {
@@ -665,12 +666,14 @@ class NotificationService {
   Future<void> scheduleWeeklyReminder({
     List<Transaction> transactions = const [],
     String language = 'English',
+    String? currencySymbol,
     DateTime? nowOverride,
     String accountUid = '',
   }) {
     return _enqueue(() => _scheduleWeeklyReminderInternal(
           transactions: transactions,
           language: language,
+          currencySymbol: currencySymbol,
           nowOverride: nowOverride,
           accountUid: accountUid,
         ));
@@ -679,6 +682,7 @@ class NotificationService {
   Future<void> _scheduleWeeklyReminderInternal({
     required List<Transaction> transactions,
     required String language,
+    String? currencySymbol,
     DateTime? nowOverride,
     String accountUid = '',
   }) async {
@@ -693,12 +697,19 @@ class NotificationService {
         : tz.TZDateTime.now(tz.local);
     final scheduledAt = _nextSundayAt(11, 0, effectiveNow);
 
+    final activeCurrency = AppCurrencies.supported.firstWhere(
+      (c) => c.symbol == currencySymbol,
+      orElse: () => AppCurrencies.activeCurrency,
+    );
     final report = NotificationInsightsEngine.computeWeeklySummary(
       transactions: transactions,
       sundayCutoff: scheduledAt,
     );
     final title = report.title;
-    final body = report.buildBody(language: language);
+    final body = report.buildBody(
+      language: language,
+      currency: activeCurrency,
+    );
 
     final existing = _trackedScheduled[NotifId.weekly];
     if (existing != null &&
@@ -831,6 +842,7 @@ class NotificationService {
     List<Budget> budgets = const [],
     List<SavingsGoal> savingsGoals = const [],
     String language = 'English',
+    String? currencySymbol,
     RoastIntensity intensity = RoastIntensity.savage,
     List<String> recentRoastIds = const [],
     List<NotificationHistoryEntry> notificationHistory = const [],
@@ -848,6 +860,7 @@ class NotificationService {
           budgets: budgets,
           savingsGoals: savingsGoals,
           language: language,
+          currencySymbol: currencySymbol,
           intensity: intensity,
           recentRoastIds: recentRoastIds,
           notificationHistory: notificationHistory,
@@ -864,6 +877,7 @@ class NotificationService {
     required List<Budget> budgets,
     required List<SavingsGoal> savingsGoals,
     required String language,
+    String? currencySymbol,
     required RoastIntensity intensity,
     required List<String> recentRoastIds,
     List<NotificationHistoryEntry> notificationHistory = const [],
@@ -922,6 +936,7 @@ class NotificationService {
           budgets: budgets,
           savingsGoals: savingsGoals,
           language: canonLang,
+          currencySymbol: currencySymbol,
           intensity: intensity,
           previousRoastId: prevBatchRoastId,
           previousRoastText: prevBatchRoastText,
@@ -976,6 +991,7 @@ class NotificationService {
           budgets: budgets,
           savingsGoals: savingsGoals,
           language: canonLang,
+          currencySymbol: currencySymbol,
           history: workingHistory,
           referenceDate: slotTime,
         );
@@ -1181,6 +1197,7 @@ class NotificationService {
     List<Budget> budgets = const [],
     List<SavingsGoal> savingsGoals = const [],
     String language = 'English',
+    String? currencySymbol,
     RoastIntensity intensity = RoastIntensity.savage,
     List<String> recentRoastIds = const [],
     List<NotificationHistoryEntry> notificationHistory = const [],
@@ -1198,6 +1215,7 @@ class NotificationService {
           budgets: budgets,
           savingsGoals: savingsGoals,
           language: language,
+          currencySymbol: currencySymbol,
           intensity: intensity,
           recentRoastIds: recentRoastIds,
           notificationHistory: notificationHistory,
@@ -1215,6 +1233,7 @@ class NotificationService {
     required List<Budget> budgets,
     required List<SavingsGoal> savingsGoals,
     required String language,
+    String? currencySymbol,
     required RoastIntensity intensity,
     required List<String> recentRoastIds,
     List<NotificationHistoryEntry> notificationHistory = const [],
@@ -1257,6 +1276,7 @@ class NotificationService {
       await _scheduleWeeklyReminderInternal(
         transactions: transactions,
         language: language,
+        currencySymbol: currencySymbol,
         nowOverride: nowOverride,
         accountUid: accountUid,
       );
@@ -1270,6 +1290,7 @@ class NotificationService {
         budgets: budgets,
         savingsGoals: savingsGoals,
         language: language,
+        currencySymbol: currencySymbol,
         intensity: intensity,
         recentRoastIds: recentRoastIds,
         notificationHistory: notificationHistory,

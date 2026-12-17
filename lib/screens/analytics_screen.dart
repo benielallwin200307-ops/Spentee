@@ -5,6 +5,7 @@ import '../state/app_state.dart';
 import '../models/budget.dart';
 import '../models/transaction.dart';
 import '../services/financial_calculator.dart';
+import '../utils/app_currency.dart';
 
 class _CategoryStat {
   final String title;
@@ -131,11 +132,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     );
     final bool isSpendingDown = !spendingComparison.isNewActivity &&
         (spendingComparison.roundedPercent ?? 0) <= 0;
+    final activeCurrency = appState.selectedCurrency;
+    final zeroStr = AppCurrencies.formatAmount(0, currency: activeCurrency);
     final String trendText = FinancialCalculator.formatPeriodTrendText(
       comparison: spendingComparison,
       baselineLabel: baselineLabel,
       zeroBothText: '0% vs $baselineLabel',
-      newActivityText: 'New spending (₹0 $baselineLabel)',
+      newActivityText: 'New spending ($zeroStr $baselineLabel)',
       prefix: 'vs',
     );
 
@@ -186,7 +189,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           totalSpending > 0 ? (amt / totalSpending).clamp(0.0, 1.0) : 0.0;
       final percentStr = '${wholePercents[i]}%';
       final formattedAmt =
-          '₹${amt.toStringAsFixed(amt.truncateToDouble() == amt ? 0 : 2)}';
+          '${activeCurrency.symbol}${activeCurrency.defaultSpaceAfterSymbol ? ' ' : ''}${amt.toStringAsFixed(amt.truncateToDouble() == amt ? 0 : 2)}';
       categoryStats.add(
         _CategoryStat(
           title: title,
@@ -200,7 +203,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     }
 
     final totalSpendingStr =
-        '₹${totalSpending.toStringAsFixed(totalSpending.truncateToDouble() == totalSpending ? 0 : 2)}';
+        '${activeCurrency.symbol}${activeCurrency.defaultSpaceAfterSymbol ? ' ' : ''}${totalSpending.toStringAsFixed(totalSpending.truncateToDouble() == totalSpending ? 0 : 2)}';
 
     return Scaffold(
       backgroundColor: AppTheme.bgDark,

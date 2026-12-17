@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'category_model.dart';
+import '../utils/app_currency.dart';
 
 /// Transaction types: Expense, Income, Transfer, Lent, Borrowed, RepaymentReceived, RepaymentMade.
 enum TransactionType {
@@ -107,6 +108,24 @@ class Transaction {
   }
 
   /// Returns true if this is an actual investment contribution (deducted from main balance, but not an ordinary expense).
+  static const String creditCardAccount = 'Credit Card';
+  static const String creditCardPaymentCategory = 'Credit Card Payment';
+
+  static bool isCreditCardAccountName(String? accountName) {
+    return accountName != null &&
+        accountName.trim().toLowerCase() == 'credit card';
+  }
+
+  bool get isCreditCardExpense =>
+      !isDeleted &&
+      type == TransactionType.expense &&
+      isCreditCardAccountName(sourceAccount);
+
+  bool get isCreditCardPayment =>
+      !isDeleted &&
+      type == TransactionType.transfer &&
+      isCreditCardAccountName(destinationAccount);
+
   bool get isInvestment =>
       type == TransactionType.transfer && isInvestmentCategory(category);
 
@@ -173,10 +192,15 @@ class Transaction {
     }
   }
 
-  /// Formatted amount string (e.g. "₹250")
-  String get formattedAmount {
-    return '₹${amount.toStringAsFixed(amount.truncateToDouble() == amount ? 0 : 2)}';
+  /// Formatted amount string using active (or supplied) currency symbol.
+  String formatAmount([AppCurrency? currency]) {
+    final c = currency ?? AppCurrencies.activeCurrency;
+    final sep = c.defaultSpaceAfterSymbol ? ' ' : '';
+    return '${c.symbol}$sep${amount.toStringAsFixed(amount.truncateToDouble() == amount ? 0 : 2)}';
   }
+
+  /// Formatted amount string using the active currency.
+  String get formattedAmount => formatAmount();
 
   /// Formatted time (e.g. "12:30 PM")
   String get formattedTime {
@@ -248,6 +272,8 @@ class Transaction {
         return Icons.wallet_rounded;
       case 'own account transfer':
         return Icons.swap_horiz_rounded;
+      case 'credit card payment':
+        return Icons.credit_score_rounded;
       case 'gold investment':
         return Icons.monetization_on_rounded;
       case 'mutual fund / sip':
@@ -304,6 +330,8 @@ class Transaction {
       case 'bank transfer':
       case 'own account transfer':
         return const Color(0xFF2979FF);
+      case 'credit card payment':
+        return const Color(0xFF00E676);
       case 'wallet transfer':
         return const Color(0xFF00E5FF);
       case 'gold investment':

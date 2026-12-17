@@ -36,15 +36,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   late bool _isTitleCategoryDerived;
   bool _resolvedFromScope = false;
 
-  static const List<String> _accountOptions = [
-    'Primary Bank Account',
-    'Savings Account',
-    'Cash / Wallet',
-    'Secondary Bank Account',
-  ];
-
   late String _sourceAccount;
   late String _destinationAccount;
+  String? _expensePaymentMethod;
 
   static final List<CategoryItem> _transferCategories = [
     CategoryItem(
@@ -148,8 +142,12 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     _selectedType = tx.type;
     _selectedDate = tx.date;
     _selectedTime = TimeOfDay(hour: tx.date.hour, minute: tx.date.minute);
-    _sourceAccount = tx.sourceAccount ?? 'Primary Bank Account';
-    _destinationAccount = tx.destinationAccount ?? 'Savings Account';
+    _sourceAccount = tx.sourceAccount ?? AppState.cashAndBankAccounts.first;
+    _destinationAccount =
+        tx.destinationAccount ?? AppState.cashAndBankAccounts.first;
+    if (tx.type == TransactionType.expense) {
+      _expensePaymentMethod = tx.sourceAccount;
+    }
 
     // Resolve initial category option
     _selectedCategory = _resolveCategory(tx.category, tx.type);
@@ -509,6 +507,141 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     );
   }
 
+  void _showExpensePaymentMethodPicker() {
+    final options = <({String? value, String label, String subtitle, IconData icon, Color color})>[
+      (
+        value: null,
+        label: 'Cash / Bank',
+        subtitle: 'Deducts from your cash & bank balance',
+        icon: Icons.account_balance_wallet_rounded,
+        color: AppTheme.primaryMint,
+      ),
+      (
+        value: Transaction.creditCardAccount,
+        label: 'Credit card',
+        subtitle: 'Adds to credit card amount owed',
+        icon: Icons.credit_card_rounded,
+        color: const Color(0xFFB388FF),
+      ),
+    ];
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF071319),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1E3842),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                const Text(
+                  'Select Payment Method',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                ...options.map((opt) {
+                  final isSelected = opt.value == null
+                      ? !Transaction.isCreditCardAccountName(
+                          _expensePaymentMethod)
+                      : Transaction.isCreditCardAccountName(
+                          _expensePaymentMethod);
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () {
+                        setState(() {
+                          _expensePaymentMethod = opt.value;
+                        });
+                        Navigator.pop(ctx);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 13),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? AppTheme.primaryMint.withValues(alpha: 0.12)
+                              : const Color(0xFF0C1F26),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isSelected
+                                ? AppTheme.primaryMint
+                                : const Color(0xFF14353F),
+                            width: 1.2,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(opt.icon, color: opt.color, size: 20),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    opt.label,
+                                    style: TextStyle(
+                                      color: isSelected
+                                          ? Colors.white
+                                          : const Color(0xFFCFDEE3),
+                                      fontSize: 14,
+                                      fontWeight: isSelected
+                                          ? FontWeight.w700
+                                          : FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    opt.subtitle,
+                                    style: const TextStyle(
+                                      color: Color(0xFF6C8C98),
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (isSelected)
+                              const Icon(
+                                Icons.check_circle_rounded,
+                                color: AppTheme.primaryMint,
+                                size: 18,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   void _showAccountPicker(bool isSource) {
     showModalBottomSheet<void>(
       context: context,
@@ -545,7 +678,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                ..._accountOptions.map((acc) {
+                ...AppState.cashAndBankAccounts.map((acc) {
                   final isSelected = isSource
                       ? _sourceAccount == acc
                       : _destinationAccount == acc;
@@ -662,13 +795,16 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   Future<void> _onSaveChanges() async {
     if (_isSaving) return;
 
+    final appState = AppStateScope.of(context);
+    final activeCurrency = appState.selectedCurrency;
     final validation = AmountValidation.parseAndValidate(
       _amountController.text,
       historicalAllowedAmount: widget.transaction.amount,
+      currency: activeCurrency,
     );
     if (!validation.isValid) {
       _showError(validation.errorMessage ??
-          'Please enter a valid amount greater than ₹0!');
+          'Please enter a valid amount greater than ${activeCurrency.symbol}0!');
       return;
     }
     final parsedAmount = validation.amount!;
@@ -696,17 +832,36 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       return;
     }
 
-    final appState = AppStateScope.of(context);
-
     final bool willBeInvestment = _selectedType == TransactionType.transfer &&
         Transaction.isInvestmentCategory(_selectedCategory.name);
-    final bool willBeCashOutflow = _selectedType == TransactionType.expense ||
-        willBeInvestment ||
-        _selectedType == TransactionType.lent ||
-        _selectedType == TransactionType.repaymentMade;
+    final bool willBeCreditCardExpense = _selectedType == TransactionType.expense &&
+        Transaction.isCreditCardAccountName(_expensePaymentMethod) &&
+        (appState.creditCardEnabled ||
+            Transaction.isCreditCardAccountName(widget.transaction.sourceAccount));
+    final bool willBeCreditCardPayment = _selectedType == TransactionType.transfer &&
+        Transaction.isCreditCardAccountName(_destinationAccount);
+    final bool willBeCashOutflow =
+        (_selectedType == TransactionType.expense && !willBeCreditCardExpense) ||
+            willBeInvestment ||
+            _selectedType == TransactionType.lent ||
+            _selectedType == TransactionType.repaymentMade;
 
-    // Revalidate available balance for cash outflows accounting for the original transaction
-    if (willBeCashOutflow &&
+    // Revalidate available balance for cash outflows & credit card payments
+    if (willBeCreditCardPayment) {
+      if (!appState.canAffordCreditCardPayment(parsedAmount,
+          excludeTransactionId: widget.transaction.id)) {
+        final effectiveCash = appState.getEffectiveCashAndBankBalance(
+          excludeTransactionId: widget.transaction.id,
+        );
+        await InsufficientBalanceDialog.show(
+          context,
+          availableBalance: effectiveCash,
+          expenseAmount: parsedAmount,
+          amountLabel: 'Payment Amount',
+        );
+        return;
+      }
+    } else if (willBeCashOutflow &&
         (_selectedType == TransactionType.expense ||
             willBeInvestment ||
             _selectedType == TransactionType.lent)) {
@@ -763,9 +918,21 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
             : _selectedCategory.color,
         date: combinedDate,
         note: _noteController.text.trim(),
-        sourceAccount:
-            _selectedType == TransactionType.transfer ? _sourceAccount : null,
-        clearSourceAccount: _selectedType != TransactionType.transfer,
+        sourceAccount: _selectedType == TransactionType.transfer
+            ? _sourceAccount
+            : (_selectedType == TransactionType.expense
+                ? (willBeCreditCardExpense
+                    ? Transaction.creditCardAccount
+                    : (appState.creditCardEnabled
+                        ? _expensePaymentMethod
+                        : widget.transaction.sourceAccount))
+                : null),
+        clearSourceAccount: _selectedType != TransactionType.transfer &&
+            !(_selectedType == TransactionType.expense &&
+                (willBeCreditCardExpense ||
+                    (appState.creditCardEnabled
+                        ? _expensePaymentMethod != null
+                        : widget.transaction.sourceAccount != null))),
         destinationAccount: isOwnAccount ? _destinationAccount : null,
         clearDestinationAccount: !isOwnAccount,
       );
@@ -792,7 +959,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    'Updated ${updatedTx.title} (₹${parsedAmount.toStringAsFixed(parsedAmount.truncateToDouble() == parsedAmount ? 0 : 2)}) successfully!',
+                    'Updated ${updatedTx.title} (${updatedTx.formatAmount(activeCurrency)}) successfully!',
                     style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
                   ),
                 ),
@@ -952,9 +1119,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                       ),
                       child: Row(
                         children: [
-                          const Text(
-                            '₹',
-                            style: TextStyle(
+                          Text(
+                            appState.currencySymbol,
+                            style: const TextStyle(
                               color: AppTheme.primaryMint,
                               fontSize: 24,
                               fontWeight: FontWeight.w900,
@@ -1061,6 +1228,58 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                         ),
                       ),
                     ),
+
+                    if (_selectedType == TransactionType.expense &&
+                        (appState.creditCardEnabled ||
+                            Transaction.isCreditCardAccountName(
+                                _expensePaymentMethod))) ...[
+                      const SizedBox(height: 18),
+                      _buildInputLabel('Payment Method'),
+                      GestureDetector(
+                        onTap: _showExpensePaymentMethodPicker,
+                        behavior: HitTestBehavior.opaque,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 14),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0B1920),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                                color: const Color(0xFF142F38), width: 1.2),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Transaction.isCreditCardAccountName(
+                                        _expensePaymentMethod)
+                                    ? Icons.credit_card_rounded
+                                    : Icons.account_balance_wallet_rounded,
+                                color: Transaction.isCreditCardAccountName(
+                                        _expensePaymentMethod)
+                                    ? const Color(0xFFB388FF)
+                                    : AppTheme.primaryMint,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  Transaction.isCreditCardAccountName(
+                                          _expensePaymentMethod)
+                                      ? 'Credit card'
+                                      : 'Cash / Bank',
+                                  style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                              const Icon(Icons.keyboard_arrow_down_rounded,
+                                  color: AppTheme.textGrey, size: 22),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
 
                     if (_selectedType == TransactionType.transfer) ...[
                       const SizedBox(height: 18),

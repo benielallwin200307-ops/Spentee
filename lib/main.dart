@@ -8,6 +8,7 @@ import 'screens/main_shell.dart';
 import 'services/ad_consent_service.dart';
 import 'services/notification_service.dart';
 import 'services/auth_service.dart';
+import 'widgets/christmas_snow_overlay.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -45,6 +46,7 @@ Future<void> main() async {
         budgets: appState.budgets,
         savingsGoals: appState.savingsGoals,
         language: appState.selectedLanguage,
+        currencySymbol: appState.currencySymbol,
         intensity: appState.roastIntensity,
         recentRoastIds: appState.recentRoastIds,
         notificationHistory: appState.notificationHistory,
@@ -115,6 +117,14 @@ class _SpenteeAppState extends State<SpenteeApp> with WidgetsBindingObserver {
         title: 'Spentee',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.darkTheme,
+        builder: (context, child) {
+          if (child == null) return const SizedBox.shrink();
+          final appState = AppStateScope.of(context);
+          return ChristmasSnowOverlay(
+            enabled: appState.snowEffectEnabled,
+            child: child,
+          );
+        },
         home: _appState.isAuthenticated
             ? (_appState.requiresEmailVerification
                 ? const EmailVerificationScreen()

@@ -8,7 +8,7 @@ enum AppTourTargetId {
   analytics,
   spenteeAi,
   categories,
-  profileSettings,
+  openingBalance,
 }
 
 /// Static metadata for a single step in the 7-step interactive guided tour.
@@ -72,9 +72,10 @@ class AppTourStrings {
       needsScrollEnsureVisible: true,
     ),
     AppTourStepSpec(
-      targetId: AppTourTargetId.profileSettings,
+      targetId: AppTourTargetId.openingBalance,
       targetTabIndex: 4,
-      icon: Icons.settings_rounded,
+      icon: Icons.savings_rounded,
+      needsScrollEnsureVisible: true,
     ),
   ];
 
@@ -116,10 +117,10 @@ class AppTourStrings {
       'body':
           'Organize every transaction cleanly and create or edit custom income and expense categories here whenever your routine changes.',
     },
-    AppTourTargetId.profileSettings: {
-      'title': 'Profile & Settings',
+    AppTourTargetId.openingBalance: {
+      'title': 'Opening Balance',
       'body':
-          'Manage your account, roast language preferences, reminders, AI data consent privacy controls, Help & Support—and replay this tour anytime.',
+          'Add the balance you have today so Spentee can track how much money you have as you record income and expenses.',
     },
   };
 }

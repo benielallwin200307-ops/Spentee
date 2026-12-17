@@ -49,8 +49,8 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   final GlobalKey _categoriesEntryTourKey = GlobalKey(
     debugLabel: 'tour_categories_entry',
   );
-  final GlobalKey _profileNavTourKey = GlobalKey(
-    debugLabel: 'tour_profile_nav',
+  final GlobalKey _openingBalanceTourKey = GlobalKey(
+    debugLabel: 'tour_opening_balance',
   );
 
   // Interactive tour runtime state
@@ -196,8 +196,8 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
         return _spenteeAiNavTourKey;
       case AppTourTargetId.categories:
         return _categoriesEntryTourKey;
-      case AppTourTargetId.profileSettings:
-        return _profileNavTourKey;
+      case AppTourTargetId.openingBalance:
+        return _openingBalanceTourKey;
     }
   }
 
@@ -321,6 +321,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       ProfileScreen(
         manageBudgetTourKey: _budgetsEntryTourKey,
         categoriesTourKey: _categoriesEntryTourKey,
+        openingBalanceTourKey: _openingBalanceTourKey,
         onReplayTour: () => _startTour(isReplay: true, startStep: 0),
       ),
     ];
@@ -425,7 +426,6 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                       ),
                       Expanded(
                         child: _NavBarItem(
-                          key: _profileNavTourKey,
                           icon: Icons.person_rounded,
                           label: 'Profile',
                           isSelected: _currentIndex == 4,

@@ -9,6 +9,7 @@ import '../models/lent_borrowed_record.dart';
 import '../models/roast.dart';
 import '../models/savings_goal.dart';
 import '../models/transaction.dart';
+import '../utils/app_currency.dart';
 import '../utils/storage_directory_resolver.dart';
 import 'financial_intelligence_engine.dart';
 
@@ -200,7 +201,12 @@ class AiChatService {
   /// Strips financial summaries and numbers from history turns when the user has not
   /// consented to personal data sharing with the AI backend.
   static bool _containsFinancialNumbers(String text) {
-    final hasCurrency = text.contains('₹') || text.contains('\$');
+    final hasCurrency = text.contains('₹') ||
+        text.contains('\$') ||
+        text.contains('£') ||
+        text.contains('€') ||
+        text.contains('د.إ') ||
+        RegExp(r'\b(INR|USD|GBP|EUR|AED|CAD|AUD|SGD)\b').hasMatch(text);
     final hasFinancialTerms = RegExp(
       r'\b(spent|spending|income|budget|savings rate|deficit|net savings|outflow)\b',
       caseSensitive: false,
@@ -229,8 +235,14 @@ class AiChatService {
     required String userMascot,
     List<ChatMessage> conversationHistory = const [],
     String? backendUrlOverride,
+    AppCurrency? currency,
   }) async {
     final now = referenceDate ?? DateTime.now();
+    final activeCurrency = currency ?? AppCurrencies.activeCurrency;
+    final savePromptButton = AppCurrencies.applyCurrencySymbolToText(
+      'How can I save ₹800 this month?',
+      currency: activeCurrency,
+    );
 
     // Extract most recent roast response text so follow-up roast requests do not repeat back-to-back.
     String? previousRoastText;
@@ -260,6 +272,7 @@ class AiChatService {
       previousRoastText: previousRoastText,
       referenceDate: now,
       userConsented: userConsentedToDataAnalysis,
+      currency: activeCurrency,
     );
 
     if (engineResult != null) {
@@ -449,8 +462,8 @@ class AiChatService {
             isUser: false,
             timestamp: now,
             text: rawReply.trim(),
-            actionButtons: const [
-              'How can I save ₹800 this month?',
+            actionButtons: [
+              savePromptButton,
               'Where did most of my money go?',
               'How much budget do I have left?',
             ],

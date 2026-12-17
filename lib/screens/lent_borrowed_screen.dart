@@ -6,6 +6,7 @@ import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../utils/date_restriction.dart';
 import '../utils/amount_validation.dart';
+import '../utils/app_currency.dart';
 import '../widgets/insufficient_balance_dialog.dart';
 
 /// Screen for tracking money lent to friends and money borrowed from others,
@@ -38,8 +39,10 @@ class _LentBorrowedScreenState extends State<LentBorrowedScreen>
     super.dispose();
   }
 
-  String _formatCurrency(double amt) {
-    return '₹${amt.toStringAsFixed(amt.truncateToDouble() == amt ? 0 : 2)}';
+  String _formatCurrency(double amt, [AppCurrency? currency]) {
+    final c = currency ?? AppCurrencies.activeCurrency;
+    final sep = c.defaultSpaceAfterSymbol ? ' ' : '';
+    return '${c.symbol}$sep${amt.toStringAsFixed(amt.truncateToDouble() == amt ? 0 : 2)}';
   }
 
   String _formatDate(DateTime d) {
@@ -570,7 +573,11 @@ class _LentBorrowedScreenState extends State<LentBorrowedScreen>
     LentBorrowedRecord record,
   ) {
     final seed = _reminderSeedMap[record.id] ?? 0;
-    final funnyReminder = DebtReminderLibrary.getRandomReminder(record, seed: seed);
+    final funnyReminder = DebtReminderLibrary.getRandomReminder(
+      record,
+      currencySymbol: appState.currencySymbol,
+      seed: seed,
+    );
 
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
@@ -1701,11 +1708,11 @@ class _LentBorrowedScreenState extends State<LentBorrowedScreen>
                         fillColor: const Color(0xFF071920),
                         hintText: '0',
                         hintStyle: const TextStyle(color: Color(0xFF4A6E78)),
-                        prefixIcon: const Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        prefixIcon: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                           child: Text(
-                            '₹',
-                            style: TextStyle(
+                            AppStateScope.of(context).currencySymbol,
+                            style: const TextStyle(
                               color: AppTheme.primaryMint,
                               fontSize: 20,
                               fontWeight: FontWeight.w900,
@@ -2194,11 +2201,11 @@ class _LentBorrowedScreenState extends State<LentBorrowedScreen>
                       decoration: InputDecoration(
                         filled: true,
                         fillColor: const Color(0xFF071920),
-                        prefixIcon: const Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        prefixIcon: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                           child: Text(
-                            '₹',
-                            style: TextStyle(
+                            AppStateScope.of(context).currencySymbol,
+                            style: const TextStyle(
                               color: AppTheme.primaryMint,
                               fontSize: 20,
                               fontWeight: FontWeight.w900,

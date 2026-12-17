@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
+import '../state/app_state.dart';
+import '../utils/app_currency.dart';
 import '../widgets/common_widgets.dart';
 import 'leaderboard_screen.dart';
 
@@ -532,6 +534,9 @@ class _PlayableMathGameSheetState extends State<_PlayableMathGameSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final activeCurrency =
+        AppStateScope.maybeOf(context)?.selectedCurrency ??
+        AppCurrencies.activeCurrency;
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -566,7 +571,10 @@ class _PlayableMathGameSheetState extends State<_PlayableMathGameSheet> {
                 border: Border.all(color: AppTheme.borderColor),
               ),
               child: Text(
-                _questions[_qIndex]['q'],
+                AppCurrencies.applyCurrencySymbolToText(
+                  _questions[_qIndex]['q'] as String,
+                  currency: activeCurrency,
+                ),
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
               ),
@@ -574,7 +582,11 @@ class _PlayableMathGameSheetState extends State<_PlayableMathGameSheet> {
             const SizedBox(height: 20),
             Column(
               children: List.generate(4, (index) {
-                final optionText = (_questions[_qIndex]['options'] as List<String>)[index];
+                final rawOption = (_questions[_qIndex]['options'] as List<String>)[index];
+                final optionText = AppCurrencies.applyCurrencySymbolToText(
+                  rawOption,
+                  currency: activeCurrency,
+                );
                 return Padding(
                   padding: const EdgeInsets.symmetric(vertical: 6),
                   child: SizedBox(

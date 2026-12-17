@@ -5,6 +5,7 @@ import 'financial_calculator.dart';
 import 'roast_engine.dart';
 import 'roast_library.dart';
 import 'sensitive_spending_classifier.dart';
+import '../utils/app_currency.dart';
 
 /// Privacy-safe category breakdown entry for weekly summary notifications.
 class WeeklyCategorySpend {
@@ -46,34 +47,39 @@ class WeeklySpendingSummaryReport {
   String get title => '📊 Your Weekly Spending Summary';
 
   /// Builds a concise, truthful, lock-screen-safe notification body identifying
-  /// the Mon–Sun 11 AM reporting period and Indian Rupee formatted totals.
-  String buildBody({String language = 'English'}) {
+  /// the Mon–Sun 11 AM reporting period and selected currency formatted totals.
+  String buildBody({String language = 'English', AppCurrency? currency}) {
     final canon = RoastLibrary.normalizeLanguage(language);
+    final activeCurrency = currency ?? AppCurrencies.activeCurrency;
     if (!hasSpending) {
+      final zeroStr = Budget.formatRupees(0, currency: activeCurrency);
       return switch (canon) {
         'Tamil' =>
-          'Mon–Sun 11 AM varaikum eligible selavu ₹0. Unga cash flow paaka Spentee open pannunga.',
+          'Mon–Sun 11 AM varaikum eligible selavu $zeroStr. Unga cash flow paaka Spentee open pannunga.',
         'Hindi' =>
-          'Mon–Sun 11 AM tak koi eligible kharch nahi (₹0). Apna cash flow Spentee mein dekhein.',
+          'Mon–Sun 11 AM tak koi eligible kharch nahi ($zeroStr). Apna cash flow Spentee mein dekhein.',
         'Telugu' =>
-          'Mon–Sun 11 AM varaku eligible kharchu ₹0. Mee cash flow kosam Spentee chudandi.',
+          'Mon–Sun 11 AM varaku eligible kharchu $zeroStr. Mee cash flow kosam Spentee chudandi.',
         'Malayalam' =>
-          'Mon–Sun 11 AM vare eligible chelavu ₹0. Cash flow kaanaan Spentee thurakku.',
+          'Mon–Sun 11 AM vare eligible chelavu $zeroStr. Cash flow kaanaan Spentee thurakku.',
         'Kannada' =>
-          'Mon–Sun 11 AM varege eligible kharchu ₹0. Cash flow nodalu Spentee open madi.',
+          'Mon–Sun 11 AM varege eligible kharchu $zeroStr. Cash flow nodalu Spentee open madi.',
         _ =>
-          'No eligible expenses recorded from Mon to Sun 11 AM (₹0 spent). Open Spentee to review your cash flow.',
+          'No eligible expenses recorded from Mon to Sun 11 AM ($zeroStr spent). Open Spentee to review your cash flow.',
       };
     }
 
-    final totalStr = Budget.formatRupees(totalExpense);
+    final totalStr = Budget.formatRupees(totalExpense, currency: activeCurrency);
     if (topCategories.isEmpty) {
       return 'You spent $totalStr this week (Mon–Sun 11 AM). See where your money went!';
     }
 
     final parts = topCategories
         .take(3)
-        .map((c) => '${c.category} ${Budget.formatRupees(c.amount)}')
+        .map(
+          (c) =>
+              '${c.category} ${Budget.formatRupees(c.amount, currency: activeCurrency)}',
+        )
         .toList();
 
     final String breakdown;

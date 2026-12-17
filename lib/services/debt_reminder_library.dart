@@ -1,5 +1,6 @@
 import 'dart:math';
 import '../models/lent_borrowed_record.dart';
+import '../utils/app_currency.dart';
 
 /// A template for funny, contextual debt reminders.
 class DebtReminderTemplate {
@@ -292,7 +293,7 @@ class DebtReminderLibrary {
   /// Returns all eligible reminder templates matching the record's current state.
   static List<String> getRemindersForRecord(
     LentBorrowedRecord record, {
-    String currencySymbol = '₹',
+    String? currencySymbol,
   }) {
     final isDueToday = record.dueDate != null &&
         record.daysUntilDue == 0 &&
@@ -335,9 +336,13 @@ class DebtReminderLibrary {
       matching = templates.where((t) => t.appliesToType == record.type).toList();
     }
 
+    final effectiveSymbol =
+        currencySymbol ?? AppCurrencies.activeCurrency.symbol;
+    final sep = effectiveSymbol == 'د.إ' ? ' ' : '';
+
     // Format currency helper
     String fmt(double val) =>
-        '$currencySymbol${val.toStringAsFixed(val.truncateToDouble() == val ? 0 : 2)}';
+        '$effectiveSymbol$sep${val.toStringAsFixed(val.truncateToDouble() == val ? 0 : 2)}';
 
     final dueStr = record.dueDate != null
         ? '${record.dueDate!.day}/${record.dueDate!.month}/${record.dueDate!.year}'
@@ -345,6 +350,7 @@ class DebtReminderLibrary {
 
     return matching.map((t) {
       return t.text
+          .replaceAll('₹{', '{')
           .replaceAll('{name}', record.personName)
           .replaceAll('{amount}', fmt(record.amount))
           .replaceAll('{remaining}', fmt(record.outstandingAmount))
@@ -357,12 +363,15 @@ class DebtReminderLibrary {
   /// Returns a single funny reminder for the record.
   static String getRandomReminder(
     LentBorrowedRecord record, {
-    String currencySymbol = '₹',
+    String? currencySymbol,
     int? seed,
   }) {
-    final list = getRemindersForRecord(record, currencySymbol: currencySymbol);
+    final effectiveSymbol =
+        currencySymbol ?? AppCurrencies.activeCurrency.symbol;
+    final list = getRemindersForRecord(record, currencySymbol: effectiveSymbol);
     if (list.isEmpty) {
-      return "Friendly reminder: ${record.personName} owes $currencySymbol${record.outstandingAmount}.";
+      final sep = effectiveSymbol == 'د.إ' ? ' ' : '';
+      return "Friendly reminder: ${record.personName} owes $effectiveSymbol$sep${record.outstandingAmount}.";
     }
     final rand = seed != null ? Random(seed) : Random();
     return list[rand.nextInt(list.length)];

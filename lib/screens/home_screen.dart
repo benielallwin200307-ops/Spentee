@@ -14,6 +14,8 @@ import '../models/budget.dart';
 import 'budget_management_screen.dart';
 import '../ads/adaptive_banner_ad_widget.dart';
 import '../ads/ad_ids.dart';
+import '../utils/amount_validation.dart';
+import '../utils/app_currency.dart';
 import 'profile_screen.dart';
 
 /// Screen 9 — Home / Dashboard Screen
@@ -102,15 +104,22 @@ class _HomeScreenState extends State<HomeScreen> {
         !appState.userUid.startsWith('local_') &&
         !appState.requiresEmailVerification;
 
+    final activeCurrency = appState.selectedCurrency;
+    final sym = activeCurrency.symbol;
     final availBal = appState.availableBalance;
-    final balanceStr =
-        '₹ ${availBal.toStringAsFixed(availBal.truncateToDouble() == availBal ? 0 : 2)}';
+    final balanceStr = availBal < 0
+        ? '-$sym ${availBal.abs().toStringAsFixed(availBal.truncateToDouble() == availBal ? 0 : 2)}'
+        : '$sym ${availBal.toStringAsFixed(availBal.truncateToDouble() == availBal ? 0 : 2)}';
+    final cardBal = appState.creditCardBalance;
+    final cardBalanceStr =
+        AppCurrencies.formatAmount(cardBal, currency: activeCurrency);
+    final sep = activeCurrency.defaultSpaceAfterSymbol ? ' ' : '';
     final todaySpentStr =
-        '₹${appState.todaySpending.toStringAsFixed(appState.todaySpending.truncateToDouble() == appState.todaySpending ? 0 : 2)}';
+        '$sym$sep${appState.todaySpending.toStringAsFixed(appState.todaySpending.truncateToDouble() == appState.todaySpending ? 0 : 2)}';
     final monthSpentStr =
-        '₹${appState.monthExpense.toStringAsFixed(appState.monthExpense.truncateToDouble() == appState.monthExpense ? 0 : 2)}';
+        '$sym$sep${appState.monthExpense.toStringAsFixed(appState.monthExpense.truncateToDouble() == appState.monthExpense ? 0 : 2)}';
     final incomeStr =
-        '₹${appState.monthIncome.toStringAsFixed(appState.monthIncome.truncateToDouble() == appState.monthIncome ? 0 : 2)}';
+        '$sym$sep${appState.monthIncome.toStringAsFixed(appState.monthIncome.truncateToDouble() == appState.monthIncome ? 0 : 2)}';
 
     // Show only the 3 most recent transactions on home
     final recentTxs = appState.transactions.take(3).toList();
@@ -245,7 +254,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               fit: BoxFit.scaleDown,
                               alignment: Alignment.centerLeft,
                               child: Text(
-                                _hideBalance ? '₹ ••••••' : balanceStr,
+                                _hideBalance ? '$sym ••••••' : balanceStr,
                                 style: const TextStyle(
                                   color: Colors.white,
                                   fontSize: 34,
@@ -374,6 +383,18 @@ class _HomeScreenState extends State<HomeScreen> {
                     ],
                   ),
                 ),
+
+                if (appState.creditCardEnabled) ...[
+                  const SizedBox(height: 14),
+                  _CreditCardSummaryCard(
+                    key: const ValueKey('home_credit_card_section'),
+                    balanceText:
+                        _hideBalance ? '$sym ••••••' : cardBalanceStr,
+                    isOwed: cardBal < 0,
+                    onPayPressed: () =>
+                        _showPayCreditCardSheet(context, appState),
+                  ),
+                ],
 
                 const SizedBox(height: 20),
 
@@ -709,6 +730,18 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _showPayCreditCardSheet(BuildContext context, AppState appState) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF071319),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => _PayCreditCardSheet(appState: appState),
+    );
+  }
+
   Widget _buildTransactionMenu(BuildContext context, Transaction tx) {
     return Theme(
       data: Theme.of(context).copyWith(
@@ -758,7 +791,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            'Deleted ${tx.title} (${tx.formattedAmount})',
+                            'Deleted ${tx.title} (${tx.formatAmount(appState.selectedCurrency)})',
                             style: const TextStyle(
                               color: Colors.white,
                               fontWeight: FontWeight.w700,
@@ -821,6 +854,420 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _CreditCardSummaryCard extends StatelessWidget {
+  final String balanceText;
+  final bool isOwed;
+  final VoidCallback onPayPressed;
+
+  const _CreditCardSummaryCard({
+    super.key,
+    required this.balanceText,
+    required this.isOwed,
+    required this.onPayPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SpenteeCard(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      backgroundColor: const Color(0xFF0B1424),
+      border: Border.all(
+        color: const Color(0xFF42347A).withValues(alpha: 0.7),
+        width: 1.2,
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: const Color(0xFF1A1633),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: const Color(0xFF42347A).withValues(alpha: 0.6),
+              ),
+            ),
+            child: const Icon(
+              Icons.credit_card_rounded,
+              color: Color(0xFFB388FF),
+              size: 21,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Credit Card Balance',
+                  style: TextStyle(
+                    color: AppTheme.textGrey,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    balanceText,
+                    key: const ValueKey('home_credit_card_balance_text'),
+                    style: TextStyle(
+                      color: isOwed ? AppTheme.accentPink : Colors.white,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          ElevatedButton(
+            key: const ValueKey('home_pay_credit_card_button'),
+            onPressed: onPayPressed,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.primaryMint,
+              foregroundColor: const Color(0xFF030B0C),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              elevation: 0,
+            ),
+            child: const Text(
+              'Pay credit card',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PayCreditCardSheet extends StatefulWidget {
+  final AppState appState;
+
+  const _PayCreditCardSheet({required this.appState});
+
+  @override
+  State<_PayCreditCardSheet> createState() => _PayCreditCardSheetState();
+}
+
+class _PayCreditCardSheetState extends State<_PayCreditCardSheet> {
+  late final TextEditingController _amountController;
+  String _selectedAccount = AppState.cashAndBankAccounts.first;
+  String? _errorText;
+  bool _isSubmitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final owed = widget.appState.creditCardBalance < 0
+        ? widget.appState.creditCardBalance.abs()
+        : 0.0;
+    _amountController = TextEditingController(
+      text: owed > 0 ? AmountValidation.formatEditableAmount(owed) : '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_isSubmitting) return;
+    final validation = AmountValidation.parseAndValidate(
+      _amountController.text,
+      currency: widget.appState.selectedCurrency,
+    );
+    if (!validation.isValid || validation.amount == null) {
+      setState(() {
+        _errorText = validation.errorMessage ?? 'Enter a valid payment amount.';
+      });
+      return;
+    }
+
+    final amount = validation.amount!;
+    if (!widget.appState.canAffordCreditCardPayment(amount)) {
+      final availStr = AppCurrencies.formatAmount(
+        widget.appState.cashAndBankBalance,
+        currency: widget.appState.selectedCurrency,
+      );
+      setState(() {
+        _errorText = 'Insufficient available balance ($availStr).';
+      });
+      return;
+    }
+
+    setState(() {
+      _errorText = null;
+      _isSubmitting = true;
+    });
+
+    final ok = await widget.appState.payCreditCard(
+      amount: amount,
+      fromAccount: _selectedAccount,
+    );
+
+    if (!mounted) return;
+    if (!ok) {
+      setState(() {
+        _isSubmitting = false;
+        _errorText = 'Unable to record credit card payment.';
+      });
+      return;
+    }
+
+    final paidStr = AppCurrencies.formatAmount(
+      amount,
+      currency: widget.appState.selectedCurrency,
+    );
+    Navigator.of(context).pop();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFF0D2526),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        content: Row(
+          children: [
+            const Icon(
+              Icons.check_circle_rounded,
+              color: AppTheme.primaryMint,
+              size: 20,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Paid $paidStr toward Credit Card from $_selectedAccount.',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final currency = widget.appState.selectedCurrency;
+    final cardBalStr = AppCurrencies.formatAmount(
+      widget.appState.creditCardBalance,
+      currency: currency,
+    );
+    final cashBankStr = AppCurrencies.formatAmount(
+      widget.appState.cashAndBankBalance,
+      currency: currency,
+    );
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(20, 16, 20, 24 + bottomInset),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1E3842),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            const Text(
+              'Pay credit card',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Credit card balance: $cardBalStr • Available balance: $cashBankStr',
+              style: const TextStyle(
+                color: Color(0xFF88A8B6),
+                fontSize: 12.5,
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Payment Amount',
+              style: TextStyle(
+                color: Color(0xFF9EB5C0),
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const ValueKey('pay_credit_card_amount_input'),
+              controller: _amountController,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: const [
+                AmountTextInputFormatter(),
+              ],
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+              ),
+              decoration: InputDecoration(
+                prefixText: '${currency.symbol} ',
+                prefixStyle: const TextStyle(
+                  color: AppTheme.primaryMint,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                ),
+                hintText: '0',
+                hintStyle: const TextStyle(color: Color(0xFF45626E)),
+                filled: true,
+                fillColor: const Color(0xFF0C1F26),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: Color(0xFF14353F)),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: Color(0xFF14353F)),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: AppTheme.primaryMint),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Pay From Account',
+              style: TextStyle(
+                color: Color(0xFF9EB5C0),
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            ...AppState.cashAndBankAccounts.map((acc) {
+              final isSelected = _selectedAccount == acc;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => setState(() => _selectedAccount = acc),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? AppTheme.primaryMint.withValues(alpha: 0.12)
+                          : const Color(0xFF0C1F26),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: isSelected
+                            ? AppTheme.primaryMint
+                            : const Color(0xFF14353F),
+                        width: 1.2,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          acc.toLowerCase().contains('cash')
+                              ? Icons.wallet_rounded
+                              : Icons.account_balance_rounded,
+                          color: isSelected
+                              ? AppTheme.primaryMint
+                              : AppTheme.textGrey,
+                          size: 19,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            acc,
+                            style: TextStyle(
+                              color: isSelected
+                                  ? Colors.white
+                                  : const Color(0xFFCFDEE3),
+                              fontSize: 13.5,
+                              fontWeight: isSelected
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        if (isSelected)
+                          const Icon(
+                            Icons.check_circle_rounded,
+                            color: AppTheme.primaryMint,
+                            size: 18,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }),
+            if (_errorText != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                _errorText!,
+                style: const TextStyle(
+                  color: AppTheme.accentPink,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                key: const ValueKey('pay_credit_card_confirm_button'),
+                onPressed: _isSubmitting ? null : _submit,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.primaryMint,
+                  foregroundColor: const Color(0xFF030B0C),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  elevation: 0,
+                ),
+                child: const Text(
+                  'Confirm Payment',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -966,23 +1413,24 @@ class _PreviousMonthSummaryStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final currency = AppStateScope.of(context).selectedCurrency;
     final Color accentColor;
     final String summaryText;
     switch (summary.outcome) {
       case MonthlyBudgetOutcome.underBudget:
         accentColor = AppTheme.primaryMint;
         summaryText =
-            'Saved ${Budget.formatRupees(summary.budgetSavings)} under budget';
+            'Saved ${Budget.formatRupees(summary.budgetSavings, currency: currency)} under budget';
         break;
       case MonthlyBudgetOutcome.overBudget:
         accentColor = AppTheme.accentPink;
         summaryText =
-            'Exceeded budget by ${Budget.formatRupees(summary.overspentAmount)}';
+            'Exceeded budget by ${Budget.formatRupees(summary.overspentAmount, currency: currency)}';
         break;
       case MonthlyBudgetOutcome.exactBudget:
         accentColor = AppTheme.accentCyan;
         summaryText =
-            'Used full ${Budget.formatRupees(summary.totalBudget)} budget';
+            'Used full ${Budget.formatRupees(summary.totalBudget, currency: currency)} budget';
         break;
     }
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
+import '../utils/app_currency.dart';
 
 /// Clean, user-friendly dialog informing the user that an expense exceeds their available balance.
 class InsufficientBalanceDialog extends StatelessWidget {
@@ -36,16 +37,9 @@ class InsufficientBalanceDialog extends StatelessWidget {
     );
   }
 
-  static String formatCurrency(double amount) {
-    if (amount < 0) amount = 0;
-    final isInt = (amount.truncateToDouble() == amount);
-    final str = isInt ? amount.toInt().toString() : amount.toStringAsFixed(2);
-    final parts = str.split('.');
-    final withCommas = parts[0].replaceAllMapped(
-      RegExp(r'\B(?=(\d{3})+(?!\d))'),
-      (match) => ',',
-    );
-    return '₹${parts.length > 1 ? '$withCommas.${parts[1]}' : withCommas}';
+  static String formatCurrency(double amount, {AppCurrency? currency}) {
+    final safe = amount < 0 ? 0.0 : amount;
+    return AppCurrencies.formatAmount(safe, currency: currency);
   }
 
   @override

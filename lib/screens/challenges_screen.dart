@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
+import '../state/app_state.dart';
+import '../utils/app_currency.dart';
 import '../widgets/common_widgets.dart';
 import 'leaderboard_screen.dart';
 
@@ -315,10 +317,29 @@ class _ChallengesScreenState extends State<ChallengesScreen> {
         ),
         const SizedBox(height: 12),
 
-        ..._otherChallenges.map((c) => Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: _ChallengeTile(challenge: c),
-            )),
+        ..._otherChallenges.map((c) {
+              final currency =
+                  AppStateScope.maybeOf(context)?.selectedCurrency ??
+                  AppCurrencies.activeCurrency;
+              final localized = _ChallengeData(
+                title: AppCurrencies.applyCurrencySymbolToText(
+                  c.title,
+                  currency: currency,
+                ),
+                subtitle: AppCurrencies.applyCurrencySymbolToText(
+                  c.subtitle,
+                  currency: currency,
+                ),
+                points: c.points,
+                icon: c.icon,
+                color: c.color,
+                completed: c.completed,
+              );
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _ChallengeTile(challenge: localized),
+              );
+            }),
 
         const SizedBox(height: 20),
       ],

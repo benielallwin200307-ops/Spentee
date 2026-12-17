@@ -6,6 +6,7 @@ import 'motivation_library.dart';
 import 'notification_history_store.dart';
 import 'notification_insights_engine.dart';
 import 'roast_library.dart';
+import '../utils/app_currency.dart';
 
 /// Result of selecting a Spending Motivation notification, including
 /// metadata for repetition-prevention history.
@@ -29,18 +30,35 @@ class DynamicMotivationEngine {
     List<Budget> budgets = const [],
     List<SavingsGoal> savingsGoals = const [],
     String language = 'English',
+    String? currencySymbol,
     List<NotificationHistoryEntry> history = const [],
     DateTime? referenceDate,
     NotificationRepetitionPolicy policy = NotificationRepetitionPolicy.standard,
   }) {
     final now = referenceDate ?? DateTime.now();
     final canonLang = RoastLibrary.normalizeLanguage(language);
+    final sym = currencySymbol ?? AppCurrencies.activeCurrency.symbol;
     final snapshot = NotificationInsightsEngine.analyzePatterns(
       transactions: transactions,
       budgets: budgets,
       savingsGoals: savingsGoals,
       referenceDate: now,
     );
+
+    MotivationItem localizeCurrency(MotivationItem item) {
+      return MotivationItem(
+        id: item.id,
+        language: item.language,
+        text: AppCurrencies.applyCurrencySymbolToText(
+          item.text,
+          symbolOverride: sym,
+        ),
+        theme: item.theme,
+        tone: item.tone,
+        contextType: item.contextType,
+        emoji: item.emoji,
+      );
+    }
 
     // If the account has insufficient transaction history, NEVER pretend to
     // know spending improvements or budget habits—select strictly general items.
@@ -57,7 +75,7 @@ class DynamicMotivationEngine {
         policy: policy,
       );
       return MotivationSelectionResult(
-        item: chosen,
+        item: localizeCurrency(chosen),
         observationKey: 'general_no_context',
       );
     }
@@ -140,7 +158,7 @@ class DynamicMotivationEngine {
     );
 
     return MotivationSelectionResult(
-      item: chosen,
+      item: localizeCurrency(chosen),
       observationKey: chosen.contextType.name,
     );
   }

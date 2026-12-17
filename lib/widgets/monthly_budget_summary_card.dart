@@ -49,7 +49,7 @@ class MonthlyBudgetSummaryCard extends StatelessWidget {
         gradientColors = const [Color(0xFF0A232D), Color(0xFF06151C)];
         iconData = Icons.check_circle_outline_rounded;
         statusMetricLabel = 'Remaining budget';
-        statusMetricValue = '₹0 (100% used)';
+        statusMetricValue = '${Budget.formatRupees(0)} (100% used)';
         break;
     }
 
