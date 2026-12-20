@@ -129,6 +129,122 @@ service cloud.firestore {
       }
     }
 
+    // ─── Spentee Games Collections (strictly isolated from financial data) ───
+
+    // Active/closed public daily puzzles (no solutions ever stored here)
+    match /game_puzzles_public/{dateKey} {
+      allow read: if isAuthenticated() && resource.data.status != 'scheduled';
+      allow write: if false;
+    }
+
+    // Server-only private puzzle queue + solutions & deduplication hashes
+    match /game_puzzles_private/{dateKey} {
+      allow read, write: if false;
+    }
+
+    match /game_puzzle_signatures/{signatureHash} {
+      allow read, write: if false;
+    }
+
+    // Server-only atomic 7-digit Spentee ID allocation claims
+    match /game_id_claims/{spenteeId} {
+      allow read, write: if false;
+    }
+
+    // Player game profiles & historical results (server-mediated writes only)
+    match /game_profiles/{userId} {
+      allow read: if isOwner(userId);
+      allow write: if false;
+
+      match /history/{dateKey} {
+        allow read: if isOwner(userId);
+        allow write: if false;
+      }
+
+      match /numix_history/{dateKey} {
+        allow read: if isOwner(userId);
+        allow write: if false;
+      }
+
+      match /memora_history/{dateKey} {
+        allow read: if isOwner(userId);
+        allow write: if false;
+      }
+    }
+
+    // ─── Memora Game Collections (strictly isolated) ───
+    match /memora_challenges_public/{dateKey} {
+      allow read: if isAuthenticated() && resource.data.status != 'scheduled';
+      allow write: if false;
+    }
+
+    match /memora_challenges_private/{dateKey} {
+      allow read, write: if false;
+    }
+
+    match /memora_challenge_signatures/{sig} {
+      allow read, write: if false;
+    }
+
+    match /memora_attempts/{attemptId} {
+      allow read: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /memora_results/{dateKey}/entries/{entryUid} {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    // ─── Numix Game Collections (strictly isolated) ───
+    match /numix_challenges_public/{dateKey} {
+      allow read: if isAuthenticated() && resource.data.status != 'scheduled';
+      allow write: if false;
+    }
+
+    match /numix_challenges_private/{dateKey} {
+      allow read, write: if false;
+    }
+
+    match /numix_challenge_signatures/{sig} {
+      allow read, write: if false;
+    }
+
+    match /numix_attempts/{attemptId} {
+      allow read: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /numix_results/{dateKey}/entries/{entryUid} {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    // Official daily attempts (1 per user per day, server-tracked timer)
+    match /game_attempts/{attemptId} {
+      allow read: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow write: if false;
+    }
+
+    // Server-verified completion results used for time-based leaderboards
+    match /game_results/{dateKey}/entries/{entryUid} {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    // Friend requests (only sender or recipient can read; server handles writes)
+    match /friend_requests/{requestId} {
+      allow read: if isAuthenticated()
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+      allow write: if false;
+    }
+
+    // Accepted friend links (no financial details ever exposed)
+    match /game_friends/{userId}/list/{friendUid} {
+      allow read: if isOwner(userId);
+      allow write: if false;
+    }
+
     // Deny all other access globally (unknown subcollections or root paths)
     match /{document=**} {
       allow read, write: if false;

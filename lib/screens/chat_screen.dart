@@ -14,6 +14,8 @@ import 'chat_history_screen.dart';
 import '../widgets/spentee_loading.dart';
 import '../ads/adaptive_banner_ad_widget.dart';
 import '../ads/ad_ids.dart';
+import '../widgets/common_widgets.dart';
+import 'profile_screen.dart';
 
 /// Screen 10 — Spentee AI Chatbot Screen
 /// Pixel-perfect redesign matching the reference UI:
@@ -28,8 +30,13 @@ import '../ads/ad_ids.dart';
 /// - Capsule composer with attachment support and glowing neon send button
 class ChatScreen extends StatefulWidget {
   final bool isAdActive;
+  final VoidCallback? onOpenProfile;
 
-  const ChatScreen({super.key, this.isAdActive = true});
+  const ChatScreen({
+    super.key,
+    this.isAdActive = true,
+    this.onOpenProfile,
+  });
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -1091,6 +1098,26 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
               ),
             ],
+          ),
+
+          const SizedBox(width: 6),
+
+          MascotAvatar(
+            key: const ValueKey('top_right_chat_profile_button'),
+            size: 36,
+            initials: appState.userName.isNotEmpty
+                ? appState.userName[0]
+                : 'A',
+            hasGlow: true,
+            onTap: () {
+              if (widget.onOpenProfile != null) {
+                widget.onOpenProfile!();
+              } else {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const ProfileScreen()),
+                );
+              }
+            },
           ),
         ],
       ),

@@ -1,8 +1,45 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart' hide AppState;
 import 'package:spentee/ads/ad_ids.dart';
 import 'package:spentee/ads/adaptive_banner_ad_widget.dart';
+import 'package:spentee/screens/games_screen.dart';
+import 'package:spentee/services/ad_consent_service.dart';
+import 'package:spentee/services/connect_service.dart';
+import 'package:spentee/services/notification_service.dart';
+import 'package:spentee/services/sync_service.dart';
+import 'package:spentee/state/app_state.dart';
+
+class _AllowAllConsentBackend implements AdConsentBackend {
+  @override
+  Future<bool> canRequestAds() async => true;
+
+  @override
+  Future<PrivacyOptionsRequirementStatus>
+      getPrivacyOptionsRequirementStatus() async =>
+          PrivacyOptionsRequirementStatus.notRequired;
+
+  @override
+  Future<void> initializeMobileAds() async {}
+
+  @override
+  Future<FormError?> loadAndShowConsentFormIfRequired() async => null;
+
+  @override
+  Future<FormError?> requestConsentInfoUpdate(
+    ConsentRequestParameters params,
+  ) async =>
+      null;
+
+  @override
+  Future<void> resetConsent() async {}
+
+  @override
+  Future<FormError?> showPrivacyOptionsForm() async => null;
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -100,5 +137,128 @@ void main() {
       expect(find.byType(AdaptiveBannerAdWidget), findsOneWidget);
       expect(find.byType(SizedBox), findsOneWidget);
     });
+
+    testWidgets(
+      'AdaptiveBannerAdWidget never inserts unloaded AdWidget on load failure or pending load and does not block Games',
+      (tester) async {
+        const adsChannel = MethodChannel('plugins.flutter.io/google_mobile_ads');
+        final tempDir = Directory.systemTemp.createTempSync('spentee_ad_fix_');
+        NotificationService.instance.setInitialisedForTesting(false, true);
+        await AdConsentService.instance.resetForTesting();
+        AdConsentService.instance.setBackendForTesting(_AllowAllConsentBackend());
+        await AdConsentService.instance.gatherConsentAndInitializeAdsIfPermitted();
+
+        final methodCalls = <String>[];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(adsChannel, (call) async {
+          methodCalls.add(call.method);
+          if (call.method == 'AdSize#getAnchoredAdaptiveBannerAdSize') {
+            return 50;
+          }
+          if (call.method == 'loadBannerAd') {
+            // Simulate platform failure before onAdLoaded fires
+            throw PlatformException(code: 'ad_load_failed', message: 'No fill');
+          }
+          return null;
+        });
+
+        addTearDown(() async {
+          SyncService.instance.stopListening();
+          NotificationService.instance.setInitialisedForTesting(false, false);
+          await AdConsentService.instance.resetForTesting();
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(adsChannel, null);
+          ConnectService.instance.testTransport = null;
+          ConnectService.instance.testIdTokenProvider = null;
+          if (tempDir.existsSync()) {
+            tempDir.deleteSync(recursive: true);
+          }
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: AdaptiveBannerAdWidget(adUnitId: AdIds.testBannerUnitId),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(
+          methodCalls,
+          containsAll(<String>[
+            'AdSize#getAnchoredAdaptiveBannerAdSize',
+            'disposeAd',
+          ]),
+        );
+        expect(find.byType(AdWidget), findsNothing);
+        expect(tester.getSize(find.byType(AdaptiveBannerAdWidget)).height, 0.0);
+        expect(tester.takeException(), isNull);
+
+        // Verify load failure via testAdLoadCallback also collapses safely without AdWidget
+        AdConsentService.instance.testAdLoadCallback =
+            (_) => Future<void>.error(StateError('Simulated load error'));
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: AdaptiveBannerAdWidget(adUnitId: AdIds.testBannerUnitId),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.byType(AdWidget), findsNothing);
+        expect(tester.getSize(find.byType(AdaptiveBannerAdWidget)).height, 0.0);
+        expect(tester.takeException(), isNull);
+
+        // Verify pending load via testAdLoadCallback also never inserts AdWidget
+        AdConsentService.instance.testAdLoadCallback = (_) =>
+            Completer<void>().future; // Stays pending cleanly
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: AdaptiveBannerAdWidget(adUnitId: AdIds.testBannerUnitId),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(find.byType(AdWidget), findsNothing);
+        expect(tester.takeException(), isNull);
+
+        // Verify GamesScreen opens cleanly when ads fail to load
+        final appState = AppState();
+        appState.setStorageDirOverrideForTesting(tempDir);
+        await tester.runAsync(() async {
+          await appState.setUserProfile(
+            name: 'AdSafeUser',
+            email: 'adsafe@example.com',
+            uid: 'uid_adsafe',
+            onboardingCompleted: true,
+          );
+        });
+        ConnectService.instance.testIdTokenProvider =
+            ({bool forceRefresh = false}) async => 'tok';
+        ConnectService.instance.testTransport = (action, body, tok) async {
+          throw const ConnectApiException(
+            code: 'network_error',
+            message: 'Offline',
+            statusCode: 503,
+          );
+        };
+
+        await tester.pumpWidget(
+          AppStateScope(
+            state: appState,
+            child: const MaterialApp(home: GamesScreen()),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text('Spentee Games'), findsOneWidget);
+        expect(find.text('Connect'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

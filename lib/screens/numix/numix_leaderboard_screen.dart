@@ -1,0 +1,409 @@
+import 'package:flutter/material.dart';
+import '../../games/connect/connect_models.dart';
+import '../../services/connect_service.dart';
+import '../../services/numix_service.dart';
+import '../../theme/app_theme.dart';
+import '../connect/connect_ui_shared.dart';
+
+class NumixLeaderboardScreen extends StatefulWidget {
+  final String uid;
+  final String displayName;
+  final String? dateKey;
+  final String? spenteeId;
+
+  const NumixLeaderboardScreen({
+    super.key,
+    required this.uid,
+    required this.displayName,
+    this.dateKey,
+    this.spenteeId,
+  });
+
+  @override
+  State<NumixLeaderboardScreen> createState() => _NumixLeaderboardScreenState();
+}
+
+class _NumixLeaderboardScreenState extends State<NumixLeaderboardScreen> {
+  int _tabIndex = 0; // 0 Global, 1 Friends, 2 History
+  bool _loading = true;
+  String? _error;
+  ConnectLeaderboardData? _board;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final board = await NumixService.instance.getLeaderboards(
+        uid: widget.uid,
+        dateKey: widget.dateKey,
+      );
+      if (!mounted) return;
+      setState(() {
+        _board = board;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = e is ConnectApiException
+            ? e.message
+            : 'Unable to load Numix leaderboard.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppTheme.bgDark,
+      body: ConnectBackground(
+        child: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                child: Row(
+                  children: [
+                    ConnectSquareIconButton(
+                      icon: Icons.arrow_back_ios_new_rounded,
+                      onTap: () => Navigator.of(context).pop(),
+                    ),
+                    const Expanded(
+                      child: Text(
+                        'Numix Leaderboard',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 40),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                child: Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF071A26),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: const Color(0xFF143C4E)),
+                  ),
+                  child: Row(
+                    children: [
+                      _TabBtn(
+                        label: 'Global',
+                        selected: _tabIndex == 0,
+                        onTap: () => setState(() => _tabIndex = 0),
+                      ),
+                      _TabBtn(
+                        label: 'Friends',
+                        selected: _tabIndex == 1,
+                        onTap: () => setState(() => _tabIndex = 1),
+                      ),
+                      _TabBtn(
+                        label: 'History',
+                        selected: _tabIndex == 2,
+                        onTap: () => setState(() => _tabIndex = 2),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (_board?.isLocalPreview == true)
+                Container(
+                  margin: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF221A08),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppTheme.accentAmber),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(
+                        Icons.science_rounded,
+                        color: AppTheme.accentAmber,
+                        size: 16,
+                      ),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Local Dev Preview — Local test result only (not live Firebase)',
+                          style: TextStyle(
+                            color: Color(0xFFFFE082),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              Expanded(
+                child: _loading
+                    ? const Center(
+                        child: CircularProgressIndicator(
+                          color: AppTheme.primaryMint,
+                        ),
+                      )
+                    : _error != null
+                        ? Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  _error!,
+                                  style: const TextStyle(
+                                    color: AppTheme.textGrey,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                ElevatedButton(
+                                  onPressed: _load,
+                                  child: const Text('Retry'),
+                                ),
+                              ],
+                            ),
+                          )
+                        : _buildTabContent(),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTabContent() {
+    final board = _board;
+    if (board == null) return const SizedBox.shrink();
+
+    if (_tabIndex == 0 || _tabIndex == 1) {
+      final list = _tabIndex == 0 ? board.globalEntries : board.friendEntries;
+      if (list.isEmpty) {
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              _tabIndex == 0
+                  ? 'No Numix completions recorded yet today.'
+                  : 'None of your friends have completed today’s Numix yet.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: AppTheme.textGrey, fontSize: 14),
+            ),
+          ),
+        );
+      }
+      return ListView.builder(
+        padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
+        itemCount: list.length,
+        itemBuilder: (_, idx) {
+          final e = list[idx];
+          return Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: e.isCurrentUser
+                  ? const Color(0xFF06342D)
+                  : const Color(0xFF071A26),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: e.isCurrentUser
+                    ? AppTheme.primaryMint.withValues(alpha: 0.7)
+                    : const Color(0xFF133849),
+              ),
+            ),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 28,
+                  child: Text(
+                    '#${e.globalRank}',
+                    style: TextStyle(
+                      color: e.isCurrentUser
+                          ? AppTheme.primaryMint
+                          : AppTheme.textGrey,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                CircleAvatar(
+                  radius: 16,
+                  backgroundColor: const Color(0xFF0D2B3E),
+                  child: Text(
+                    e.avatarInitial,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    e.isCurrentUser
+                        ? '${e.displayName} (You)'
+                        : e.displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: e.isCurrentUser
+                          ? AppTheme.primaryMint
+                          : Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (e.correctCount != null && e.totalQuestions != null)
+                      Text(
+                        '${e.correctCount}/${e.totalQuestions} correct',
+                        style: TextStyle(
+                          color: e.isCurrentUser
+                              ? AppTheme.primaryMint
+                              : Colors.white,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    Text(
+                      ConnectSchedule.formatDurationClock(e.completionTimeMs),
+                      style: TextStyle(
+                        color: e.correctCount != null
+                            ? AppTheme.textGrey
+                            : Colors.white,
+                        fontSize: e.correctCount != null ? 11.5 : 14,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      );
+    }
+
+    final history = board.personalHistory;
+    if (history.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'Complete today’s Numix puzzle to start building your history.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppTheme.textGrey, fontSize: 14),
+          ),
+        ),
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
+      itemCount: history.length,
+      itemBuilder: (_, idx) {
+        final h = history[idx];
+        return Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          decoration: BoxDecoration(
+            color: const Color(0xFF071A26),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFF133A4B)),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      ConnectSchedule.formatShortDateLabel(h.dateKey),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      '${h.difficulty.label}${h.correctCount != null && h.totalQuestions != null ? ' • ${h.correctCount}/${h.totalQuestions} correct' : ''}${h.globalRank != null ? ' • Global #${h.globalRank}' : ''}',
+                      style: const TextStyle(
+                        color: AppTheme.textGrey,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                ConnectSchedule.formatDurationClock(h.completionTimeMs),
+                style: const TextStyle(
+                  color: AppTheme.primaryMint,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _TabBtn extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _TabBtn({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(
+            color: selected ? AppTheme.primaryMint : Colors.transparent,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: selected ? AppTheme.bgDark : const Color(0xFF9FB4C2),
+              fontSize: 13.5,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

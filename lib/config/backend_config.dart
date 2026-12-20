@@ -18,6 +18,76 @@ class BackendConfig {
   static const String productionAuthEmailFunctionUrl =
       'https://asia-south1-spentee-41ec7.cloudfunctions.net/spenteeAuthEmail';
 
+  /// Expected Firebase Cloud Functions endpoint for Spentee Connect daily puzzle backend.
+  static const String productionConnectFunctionUrl =
+      'https://asia-south1-spentee-41ec7.cloudfunctions.net/spenteeConnect';
+
+  static const String connectEnvUrl =
+      String.fromEnvironment('SPENTEE_CONNECT_URL');
+
+  static String? customConnectUrl;
+
+  /// Returns configured Connect Cloud Function URL safely validated for the current build mode.
+  static String resolveConnectUrl([String? override]) {
+    final candidate = (override != null && override.trim().isNotEmpty)
+        ? override.trim()
+        : (customConnectUrl != null && customConnectUrl!.trim().isNotEmpty)
+            ? customConnectUrl!.trim()
+            : (connectEnvUrl.isNotEmpty
+                ? connectEnvUrl.trim()
+                : productionConnectFunctionUrl);
+    if (!isValidForCurrentBuild(candidate)) {
+      return productionConnectFunctionUrl;
+    }
+    return candidate;
+  }
+
+  /// Expected Firebase Cloud Functions endpoint for Spentee Numix daily backend.
+  static const String productionNumixFunctionUrl =
+      'https://asia-south1-spentee-41ec7.cloudfunctions.net/spenteeNumix';
+
+  static const String numixEnvUrl =
+      String.fromEnvironment('SPENTEE_NUMIX_URL');
+
+  static String? customNumixUrl;
+
+  static String resolveNumixUrl([String? override]) {
+    final candidate = (override != null && override.trim().isNotEmpty)
+        ? override.trim()
+        : (customNumixUrl != null && customNumixUrl!.trim().isNotEmpty)
+            ? customNumixUrl!.trim()
+            : (numixEnvUrl.isNotEmpty
+                ? numixEnvUrl.trim()
+                : productionNumixFunctionUrl);
+    if (!isValidForCurrentBuild(candidate)) {
+      return productionNumixFunctionUrl;
+    }
+    return candidate;
+  }
+
+  /// Expected Firebase Cloud Functions endpoint for Spentee Memora daily backend.
+  static const String productionMemoraFunctionUrl =
+      'https://asia-south1-spentee-41ec7.cloudfunctions.net/spenteeMemora';
+
+  static const String memoraEnvUrl =
+      String.fromEnvironment('SPENTEE_MEMORA_URL');
+
+  static String? customMemoraUrl;
+
+  static String resolveMemoraUrl([String? override]) {
+    final candidate = (override != null && override.trim().isNotEmpty)
+        ? override.trim()
+        : (customMemoraUrl != null && customMemoraUrl!.trim().isNotEmpty)
+            ? customMemoraUrl!.trim()
+            : (memoraEnvUrl.isNotEmpty
+                ? memoraEnvUrl.trim()
+                : productionMemoraFunctionUrl);
+    if (!isValidForCurrentBuild(candidate)) {
+      return productionMemoraFunctionUrl;
+    }
+    return candidate;
+  }
+
   /// Compile-time override for custom branded auth emails (disabled unless explicitly configured).
   static const String authEmailEnvUrl =
       String.fromEnvironment('SPENTEE_AUTH_EMAIL_URL');

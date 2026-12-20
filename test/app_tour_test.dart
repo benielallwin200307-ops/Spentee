@@ -322,8 +322,8 @@ void main() {
         expect(find.byType(AppTourOverlay), findsNothing);
         expect(state.hasCompletedAppTour, isTrue);
 
-        // Switch normally to Profile tab after skipping
-        await tester.tap(find.text('Profile'));
+        // Open Profile from the top-right avatar after skipping
+        await tester.tap(find.byKey(const ValueKey('top_right_profile_button')));
         await tester.pumpAndSettle();
 
         // Scroll to and tap Replay App Tour inside Profile -> Support
@@ -344,10 +344,21 @@ void main() {
         expect(state.transactions.length, 1);
         expect(state.hasCompletedOnboarding, isTrue);
 
-        // Skip replay -> returns cleanly to Profile tab without altering settings
+        // Skip replay -> dismisses tour cleanly without altering settings
         await tester.tap(find.byKey(const ValueKey('tour_skip_button')));
         await tester.pumpAndSettle();
         expect(find.byType(AppTourOverlay), findsNothing);
+        expect(state.selectedLanguage, 'Tamil');
+
+        // Re-open Profile from top-right avatar to verify Replay tile and Help & Support flow
+        await tester.tap(
+          find.byKey(const ValueKey('top_right_profile_button')),
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('profile_replay_tour_tile')),
+        );
+        await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('profile_replay_tour_tile')),
             findsOneWidget);
         expect(find.text('Replay App Tour'), findsOneWidget);
@@ -639,7 +650,9 @@ void main() {
 
           // Language preference must remain unchanged and Profile Replay stays English
           expect(state.selectedLanguage, lang);
-          await tester.tap(find.text('Profile'));
+          await tester.tap(
+            find.byKey(const ValueKey('top_right_profile_button')),
+          );
           await tester.pumpAndSettle();
           await tester.ensureVisible(
             find.byKey(const ValueKey('profile_replay_tour_tile')),

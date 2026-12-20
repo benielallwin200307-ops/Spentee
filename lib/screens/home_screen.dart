@@ -187,6 +187,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                     MascotAvatar(
+                      key: const ValueKey('top_right_profile_button'),
                       size: 46,
                       initials: appState.userName.isNotEmpty
                           ? appState.userName[0]

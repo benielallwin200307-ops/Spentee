@@ -180,8 +180,10 @@ void main() {
         final initialOverlayState =
             tester.state(find.byType(ChristmasSnowOverlay));
 
-        // Tapping works cleanly under the snow overlay (e.g. navigate into Profile)
-        await tester.tap(find.text('Profile').last);
+        // Tapping works cleanly under the snow overlay (e.g. open Profile from top-right avatar)
+        await tester.tap(
+          find.byKey(const ValueKey('top_right_profile_button')),
+        );
         await pumpFrames(tester, count: 10);
 
         // Same persistent overlay instance across route/tab changes

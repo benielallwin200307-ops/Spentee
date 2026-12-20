@@ -9,13 +9,14 @@ import '../widgets/app_tour_overlay.dart';
 import 'add_transaction_screen.dart';
 import 'budget_management_screen.dart';
 import 'chat_screen.dart';
+import 'games_screen.dart';
 import 'home_screen.dart';
 import 'insights_screen.dart';
 import 'profile_screen.dart';
 import 'roast_screen.dart';
 
 /// The Main Shell widget holding the persistent Bottom Navigation Bar and primary screens.
-/// Bottom Nav: Home | Insights | + (Add) | Spentee AI | Profile
+/// Bottom Nav: Home | Insights | + (Add) | Spentee AI | Games
 class MainShell extends StatefulWidget {
   final int initialIndex;
 
@@ -112,6 +113,10 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     if (_appState.consumeAppTourReplayRequest()) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
+        final shellRoute = ModalRoute.of(context);
+        if (shellRoute != null && !shellRoute.isCurrent) {
+          Navigator.of(context).popUntil((route) => route == shellRoute);
+        }
         _startTour(isReplay: true, startStep: 0);
       });
       return;
@@ -304,20 +309,47 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     });
   }
 
+  bool _isProfileTourTarget(AppTourTargetId id) {
+    return id == AppTourTargetId.budgets ||
+        id == AppTourTargetId.categories ||
+        id == AppTourTargetId.openingBalance;
+  }
+
+  void _openProfileScreen() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ProfileScreen(
+          onReplayTour: () {
+            Navigator.of(context).pop();
+            _startTour(isReplay: true, startStep: 0);
+          },
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    // Map nav indices skipping 2 (Add button)
+    // Map nav indices: 0 Home, 1 Insights, 2 (+), 3 Spentee AI, 4 Games.
+    // Index 5 holds ProfileScreen exclusively during Profile-targeted tour steps.
     final screens = [
       HomeScreen(
         dashboardTourKey: _homeDashboardTourKey,
         isAdActive: _currentIndex == 0 && !_isTourActive,
         onOpenInsights: () => setState(() => _currentIndex = 1),
-        onOpenChallenges: () => setState(() => _currentIndex = 3),
-        onOpenProfile: () => setState(() => _currentIndex = 4),
+        onOpenChallenges: () => setState(() => _currentIndex = 4),
+        onOpenProfile: _openProfileScreen,
       ),
-      InsightsScreen(isAdActive: _currentIndex == 1 && !_isTourActive),
+      InsightsScreen(
+        isAdActive: _currentIndex == 1 && !_isTourActive,
+        onOpenProfile: _openProfileScreen,
+      ),
       const SizedBox.shrink(), // Placeholder for center Add button
-      ChatScreen(isAdActive: _currentIndex == 3 && !_isTourActive),
+      ChatScreen(
+        isAdActive: _currentIndex == 3 && !_isTourActive,
+        onOpenProfile: _openProfileScreen,
+      ),
+      GamesScreen(onOpenProfile: _openProfileScreen),
       ProfileScreen(
         manageBudgetTourKey: _budgetsEntryTourKey,
         categoriesTourKey: _categoriesEntryTourKey,
@@ -325,6 +357,11 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
         onReplayTour: () => _startTour(isReplay: true, startStep: 0),
       ),
     ];
+
+    final bool showingProfileForTour = _isTourActive &&
+        _isProfileTourTarget(AppTourStrings.steps[_tourStepIndex].targetId);
+    final int displayedStackIndex =
+        showingProfileForTour ? 5 : _currentIndex;
 
     final theme = MascotThemeData.of(context);
 
@@ -344,7 +381,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
           Scaffold(
             backgroundColor: AppTheme.bgDark,
             body: IndexedStack(
-              index: _currentIndex,
+              index: displayedStackIndex,
               children: screens,
             ),
             bottomNavigationBar: Container(
@@ -426,8 +463,9 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                       ),
                       Expanded(
                         child: _NavBarItem(
-                          icon: Icons.person_rounded,
-                          label: 'Profile',
+                          key: const ValueKey('games_nav_tab'),
+                          icon: Icons.sports_esports_rounded,
+                          label: 'Games',
                           isSelected: _currentIndex == 4,
                           onTap: () => _onTabSelected(4),
                         ),

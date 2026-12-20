@@ -1,633 +1,1000 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import '../theme/app_theme.dart';
+import 'package:flutter/services.dart';
+import '../games/connect/connect_models.dart';
+import '../games/memora/memora_models.dart';
+import '../games/numix/numix_models.dart';
+import '../services/connect_service.dart';
+import '../services/memora_service.dart';
+import '../services/numix_service.dart';
 import '../state/app_state.dart';
-import '../utils/app_currency.dart';
+import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
-import 'leaderboard_screen.dart';
+import 'connect/connect_intro_screen.dart';
+import 'connect/connect_leaderboard_screen.dart';
+import 'connect/connect_tutorial_screen.dart';
+import 'connect/connect_ui_shared.dart';
+import 'memora/memora_intro_screen.dart';
+import 'memora/memora_tutorial_screen.dart';
+import 'numix/numix_intro_screen.dart';
+import 'numix/numix_tutorial_screen.dart';
+import 'profile_screen.dart';
 
-class _GameCardData {
-  final String title;
-  final String subtitle;
-  final Widget iconWidget;
-  final LinearGradient gradient;
-
-  const _GameCardData({
-    required this.title,
-    required this.subtitle,
-    required this.iconWidget,
-    required this.gradient,
-  });
-}
-
-/// Screen 12 — Puzzle Games Screen
+/// Spentee Games Hub (Bottom Nav Tab 4) featuring Daily Connect, Numix & Memora.
 class GamesScreen extends StatefulWidget {
-  const GamesScreen({super.key});
+  final VoidCallback? onOpenProfile;
+
+  const GamesScreen({super.key, this.onOpenProfile});
 
   @override
   State<GamesScreen> createState() => _GamesScreenState();
 }
 
 class _GamesScreenState extends State<GamesScreen> {
-  int _selectedTabIndex = 0; // 0: Play, 1: Leaderboard, 2: My Stats
+  String _loadedUid = '';
+  ConnectDailyState? _dailyState;
+  NumixDailyState? _numixState;
+  MemoraDailyState? _memoraState;
+  bool _localTutorialDone = false;
+  bool _numixTutorialDone = false;
+  bool _memoraTutorialDone = false;
+  bool _loading = false;
+  String? _errorMessage;
 
-  late Timer _countdownTimer;
-  int _remainingSeconds = 37530; // ~ 10:25:30
+  Timer? _countdownTimer;
+  Duration _nextPuzzleCountdown = Duration.zero;
 
   @override
   void initState() {
     super.initState();
-    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (mounted) {
-        setState(() {
-          if (_remainingSeconds > 0) {
-            _remainingSeconds--;
-          }
-        });
-      }
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      _updateCountdown();
+    });
+  }
+
+  void _updateCountdown() {
+    final targetMs = _dailyState?.nextPublishAtMs ??
+        ConnectSchedule.nextPublishUtc(DateTime.now()).millisecondsSinceEpoch;
+    final diff = targetMs - DateTime.now().millisecondsSinceEpoch;
+    setState(() {
+      _nextPuzzleCountdown =
+          diff > 0 ? Duration(milliseconds: diff) : Duration.zero;
     });
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final appState = AppStateScope.of(context);
+    if (appState.userUid != _loadedUid) {
+      _loadedUid = appState.userUid;
+      _dailyState = null;
+      _numixState = null;
+      _memoraState = null;
+      _localTutorialDone = false;
+      _numixTutorialDone = false;
+      _memoraTutorialDone = false;
+      _errorMessage = null;
+      _loading = true;
+      _loadGameState(appState, notifyBeforeAwait: false);
+    }
+  }
+
+  @override
   void dispose() {
-    _countdownTimer.cancel();
+    _countdownTimer?.cancel();
     super.dispose();
   }
 
-  String get _formattedCountdown {
-    final hours = (_remainingSeconds ~/ 3600).toString().padLeft(2, '0');
-    final minutes = ((_remainingSeconds % 3600) ~/ 60).toString().padLeft(2, '0');
-    final seconds = (_remainingSeconds % 60).toString().padLeft(2, '0');
-    return '$hours:$minutes:$seconds';
+  bool get _isPreviewActive =>
+      !kReleaseMode &&
+      (_dailyState?.isLocalPreview == true ||
+          ConnectService.instance.isLocalPreviewActive ||
+          NumixService.instance.isLocalPreviewActive ||
+          MemoraService.instance.isLocalPreviewActive);
+
+  void _exitPreviewMode(AppState appState) {
+    ConnectService.instance.disableLocalPreviewMode();
+    NumixService.instance.disableLocalPreviewMode();
+    MemoraService.instance.disableLocalPreviewMode();
+    setState(() {
+      _errorMessage = null;
+      _dailyState = null;
+      _numixState = null;
+      _memoraState = null;
+    });
+    _loadGameState(appState);
   }
 
-  final List<_GameCardData> _games = const [
-    _GameCardData(
-      title: 'Number Puzzle',
-      subtitle: 'Beat your best time',
-      gradient: AppTheme.gameOrangeGradient,
-      iconWidget: Text('1 2\n3 4', textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w900)),
-    ),
-    _GameCardData(
-      title: 'Memory Match',
-      subtitle: 'Test your memory',
-      gradient: AppTheme.gamePurpleGradient,
-      iconWidget: Icon(Icons.psychology_rounded, color: Colors.white, size: 32),
-    ),
-    _GameCardData(
-      title: 'Math Rush',
-      subtitle: 'Solve and speed up',
-      gradient: AppTheme.gameBlueGradient,
-      iconWidget: Text('+ + \n+ +', textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w900)),
-    ),
-    _GameCardData(
-      title: 'Pattern Puzzle',
-      subtitle: 'Find the next pattern',
-      gradient: AppTheme.gamePinkGradient,
-      iconWidget: Icon(Icons.category_rounded, color: Colors.white, size: 30),
-    ),
-  ];
-
-  void _openPlayableMathRush(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppTheme.bgCard,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (_) => const _PlayableMathGameSheet(),
-    );
-  }
-
-  void _openComingSoonDialog(BuildContext context, String gameName) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.bgCard,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text(gameName, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 60,
-              height: 60,
-              decoration: BoxDecoration(
-                color: AppTheme.primaryMint.withValues(alpha: 0.15),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(Icons.bolt_rounded, color: AppTheme.primaryMint, size: 34),
-            ),
-            const SizedBox(height: 14),
-            const Text(
-              'This game mode is in active development for the next update! Try "Math Rush" or the "Daily Challenge" for a playable demo.',
-              style: TextStyle(color: AppTheme.textGrey, fontSize: 13),
-              textAlign: TextAlign.center,
-            ),
-          ],
-        ),
-        actions: [
-          NeonButton(
-            text: 'Got It!',
-            onPressed: () => Navigator.pop(ctx),
-            height: 44,
+  Future<void> _activatePreviewMode(AppState appState) async {
+    try {
+      final enabled = await ConnectService.instance.enableLocalPreviewMode(
+        uid: appState.userUid,
+      );
+      if (enabled) {
+        try {
+          await NumixService.instance.enableLocalPreviewMode(
+            uid: appState.userUid,
+          );
+          await MemoraService.instance.enableLocalPreviewMode(
+            uid: appState.userUid,
+          );
+        } catch (_) {}
+      }
+      if (enabled && mounted) {
+        setState(() {
+          _errorMessage = null;
+          _dailyState = null;
+        });
+        await _loadGameState(appState);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            e is ConnectApiException
+                ? e.message
+                : 'Sign in required for dev preview.',
           ),
-        ],
+          backgroundColor: AppTheme.accentPink,
+        ),
+      );
+    }
+  }
+
+  Future<void> _loadGameState(
+    AppState appState, {
+    bool notifyBeforeAwait = true,
+  }) async {
+    final uid = appState.userUid;
+    if (notifyBeforeAwait) {
+      setState(() {
+        _loading = true;
+        _errorMessage = null;
+      });
+    } else {
+      _loading = true;
+      _errorMessage = null;
+    }
+    final tutLocal = await ConnectService.instance.loadLocalTutorialCompleted(uid);
+    if (!mounted) return;
+    setState(() {
+      _localTutorialDone = tutLocal;
+    });
+
+    try {
+      final daily = await ConnectService.instance.getDailyState(
+        uid: uid,
+        displayName: appState.userName,
+      );
+      if (!mounted) return;
+      setState(() {
+        _dailyState = daily;
+        _localTutorialDone = daily.profile.tutorialCompleted;
+        _loading = false;
+        _errorMessage = null;
+      });
+      _updateCountdown();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _errorMessage = _isPreviewActive
+            ? null
+            : (e is ConnectApiException
+                ? e.message
+                : 'Unable to sync daily puzzle right now.');
+      });
+      _updateCountdown();
+    }
+
+    // Load Numix and Memora independently without delaying Connect state
+    unawaited(_refreshNumixState(appState));
+    unawaited(_refreshMemoraState(appState));
+  }
+
+  Future<void> _refreshNumixState(AppState appState) async {
+    final uid = appState.userUid;
+    try {
+      final numixTutLocal =
+          await NumixService.instance.loadLocalTutorialCompleted(uid);
+      if (mounted) {
+        setState(() => _numixTutorialDone = numixTutLocal);
+      }
+      final numix = await NumixService.instance.getDailyState(
+        uid: uid,
+        displayName: appState.userName,
+      );
+      if (!mounted) return;
+      setState(() {
+        _numixState = numix;
+        _numixTutorialDone = numix.profile.tutorialCompleted;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _openNumix(AppState appState) async {
+    final uid = appState.userUid;
+    final tutDone = (_numixState?.profile.tutorialCompleted ?? false) ||
+        _numixTutorialDone ||
+        await NumixService.instance.loadLocalTutorialCompleted(uid);
+    if (!mounted) return;
+
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => tutDone
+            ? NumixIntroScreen(
+                uid: uid,
+                displayName: appState.userName,
+                initialDailyState: _numixState,
+              )
+            : NumixTutorialScreen(
+                uid: uid,
+                displayName: appState.userName,
+              ),
       ),
     );
+    if (mounted) {
+      _loadGameState(appState);
+    }
+  }
+
+  Future<void> _openConnect(AppState appState) async {
+    final uid = appState.userUid;
+    final tutDone = (_dailyState?.profile.tutorialCompleted ?? false) ||
+        _localTutorialDone ||
+        await ConnectService.instance.loadLocalTutorialCompleted(uid);
+    if (!mounted) return;
+
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => tutDone
+            ? ConnectIntroScreen(
+                uid: uid,
+                displayName: appState.userName,
+                initialDailyState: _dailyState,
+              )
+            : ConnectTutorialScreen(
+                uid: uid,
+                displayName: appState.userName,
+                initialDailyState: _dailyState,
+              ),
+      ),
+    );
+    if (mounted) {
+      _loadGameState(appState);
+    }
+  }
+
+  void _openLeaderboard(AppState appState, {int initialTab = 0}) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ConnectLeaderboardScreen(
+          uid: appState.userUid,
+          displayName: appState.userName,
+          dateKey: _dailyState?.puzzle.dateKey,
+          spenteeId: _dailyState?.profile.spenteeId,
+          initialTab: initialTab,
+        ),
+      ),
+    ).then((_) {
+      if (mounted) _loadGameState(appState);
+    });
+  }
+
+  Future<void> _refreshMemoraState(AppState appState) async {
+    final uid = appState.userUid;
+    try {
+      final memoraTutLocal =
+          await MemoraService.instance.loadLocalTutorialCompleted(uid);
+      if (mounted) {
+        setState(() => _memoraTutorialDone = memoraTutLocal);
+      }
+      final memora = await MemoraService.instance.getDailyState(
+        uid: uid,
+        displayName: appState.userName,
+      );
+      if (!mounted) return;
+      setState(() {
+        _memoraState = memora;
+        _memoraTutorialDone = memora.profile.tutorialCompleted;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _openMemora(AppState appState) async {
+    final uid = appState.userUid;
+    final tutDone = (_memoraState?.profile.tutorialCompleted ?? false) ||
+        _memoraTutorialDone ||
+        await MemoraService.instance.loadLocalTutorialCompleted(uid);
+    if (!mounted) return;
+
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => tutDone
+            ? MemoraIntroScreen(
+                uid: uid,
+                displayName: appState.userName,
+                initialDailyState: _memoraState,
+              )
+            : MemoraTutorialScreen(
+                uid: uid,
+                displayName: appState.userName,
+              ),
+      ),
+    );
+    if (mounted) _loadGameState(appState);
+  }
+
+  String _memoraBadgeText() {
+    final att = _memoraState?.attempt;
+    final res = _memoraState?.result;
+    final ch = _memoraState?.challenge;
+    if (att?.isCompleted == true && res != null) {
+      return 'Solved • ${res.movesCount} moves';
+    }
+    if (att?.isInProgress == true && ch != null) {
+      return 'Resume ${att!.matchedPairs.length}/${ch.totalPairs} pairs';
+    }
+    if (ch != null) {
+      return 'Daily • ${ch.gridLabel}';
+    }
+    return 'Daily Challenge';
+  }
+
+  String _numixBadgeText() {
+    final att = _numixState?.attempt;
+    final res = _numixState?.result;
+    final ch = _numixState?.challenge;
+    if (att?.isCompleted == true && res != null) {
+      return 'Solved • ${res.accuracyPercent}%';
+    }
+    if (att?.isInProgress == true && ch != null) {
+      return 'Resume Q${att!.currentIndex + 1}/${ch.questionCount}';
+    }
+    if (ch != null) {
+      return 'Daily • ${ch.difficulty.label}';
+    }
+    return 'Daily Challenge';
   }
 
   @override
   Widget build(BuildContext context) {
+    final appState = AppStateScope.of(context);
+    final profile = _dailyState?.profile;
+    final attempt = _dailyState?.attempt;
+    final result = _dailyState?.result;
+    final puzzle = _dailyState?.puzzle;
+
+    String statusBadge = 'Daily Challenge';
+    if (attempt?.isCompleted == true && result != null) {
+      statusBadge =
+          'Solved • ${ConnectSchedule.formatDurationClock(result.completionTimeMs)}';
+    } else if (attempt?.isInProgress == true) {
+      statusBadge = 'Resume Challenge';
+    } else if (puzzle != null) {
+      statusBadge =
+          'Daily • ${puzzle.difficulty.label} ${puzzle.size}×${puzzle.size}';
+    }
+
     return Scaffold(
       backgroundColor: AppTheme.bgDark,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        title: const Text(
-          'Puzzle Games',
-          style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800),
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.emoji_events_rounded, color: AppTheme.accentYellow),
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const LeaderboardScreen()),
-              );
-            },
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          physics: const BouncingScrollPhysics(),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Top Segment Tabs: Play, Leaderboard, My Stats
-                Container(
-                  padding: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(
-                    color: AppTheme.bgSurface,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Row(
+      body: ConnectBackground(
+        child: SafeArea(
+          bottom: false,
+          child: RefreshIndicator(
+            color: AppTheme.primaryMint,
+            onRefresh: () => _loadGameState(appState),
+            child: SingleChildScrollView(
+              physics: const AlwaysScrollableScrollPhysics(
+                parent: BouncingScrollPhysics(),
+              ),
+              padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Top row: Top-right Profile Avatar matching other Spentee tabs
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      _GameTabPill(
-                        label: 'Play',
-                        isSelected: _selectedTabIndex == 0,
-                        onTap: () => setState(() => _selectedTabIndex = 0),
-                      ),
-                      _GameTabPill(
-                        label: 'Leaderboard',
-                        isSelected: _selectedTabIndex == 1,
+                      MascotAvatar(
+                        key: const ValueKey('top_right_games_profile_button'),
+                        size: 40,
+                        initials: appState.userName.isNotEmpty
+                            ? appState.userName[0]
+                            : 'S',
+                        hasGlow: true,
                         onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(builder: (_) => const LeaderboardScreen()),
-                          );
+                          if (widget.onOpenProfile != null) {
+                            widget.onOpenProfile!();
+                          } else {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const ProfileScreen(),
+                              ),
+                            );
+                          }
                         },
-                      ),
-                      _GameTabPill(
-                        label: 'My Stats',
-                        isSelected: _selectedTabIndex == 2,
-                        onTap: () => setState(() => _selectedTabIndex = 2),
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(height: 20),
 
-                if (_selectedTabIndex == 2) ...[
-                  // My Stats Tab Content
-                  _buildMyStatsView(),
-                ] else ...[
-                  // 2x2 Grid of Puzzle Cards
-                  GridView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 2,
-                      crossAxisSpacing: 14,
-                      mainAxisSpacing: 14,
-                      childAspectRatio: 1.05,
+                  // Glowing Gamepad Icon & Title matching mockup
+                  Center(
+                    child: Container(
+                      width: 60,
+                      height: 60,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: const Color(0xFF052424),
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppTheme.primaryMint.withValues(alpha: 0.25),
+                            blurRadius: 20,
+                          ),
+                        ],
+                      ),
+                      child: const Icon(
+                        Icons.sports_esports_outlined,
+                        color: AppTheme.primaryMint,
+                        size: 36,
+                      ),
                     ),
-                    itemCount: _games.length,
-                    itemBuilder: (context, index) {
-                      final game = _games[index];
-                      return GestureDetector(
-                        onTap: () {
-                          if (game.title == 'Math Rush' || game.title == 'Number Puzzle') {
-                            _openPlayableMathRush(context);
-                          } else {
-                            _openComingSoonDialog(context, game.title);
-                          }
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            gradient: game.gradient,
-                            borderRadius: BorderRadius.circular(22),
-                            boxShadow: [
-                              BoxShadow(
-                                color: game.gradient.colors.first.withValues(alpha: 0.35),
-                                blurRadius: 14,
-                                offset: const Offset(0, 6),
-                              ),
-                            ],
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Container(
-                                width: 44,
-                                height: 44,
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.2),
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: game.iconWidget,
-                              ),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    game.title,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    game.subtitle,
-                                    style: TextStyle(
-                                      color: Colors.white.withValues(alpha: 0.8),
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
                   ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Spentee Games',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 28,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: -0.6,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Quick brain challenges to sharpen your mind and money habits.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Color(0xFF9AB0BF),
+                      fontSize: 13.5,
+                      height: 1.35,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
 
-                  const SizedBox(height: 22),
+                  // Unique 7-Digit Spentee ID + Friends & Leaderboard Strip
+                  if (profile != null && profile.spenteeId.isNotEmpty)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 14),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF071B26).withValues(alpha: 0.9),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: const Color(0xFF144252)),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'YOUR SPENTEE ID',
+                                  style: TextStyle(
+                                    color: AppTheme.textGrey,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.6,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Row(
+                                  children: [
+                                    Text(
+                                      profile.spenteeId,
+                                      key: const ValueKey('spentee_id_text'),
+                                      style: const TextStyle(
+                                        color: AppTheme.primaryMint,
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w900,
+                                        letterSpacing: 1.2,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    InkWell(
+                                      onTap: () {
+                                        Clipboard.setData(
+                                          ClipboardData(text: profile.spenteeId),
+                                        );
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              'Copied ID ${profile.spenteeId}',
+                                            ),
+                                            behavior: SnackBarBehavior.floating,
+                                          ),
+                                        );
+                                      },
+                                      child: const Icon(
+                                        Icons.copy_rounded,
+                                        color: AppTheme.textGrey,
+                                        size: 16,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          _MiniHubButton(
+                            icon: Icons.group_add_rounded,
+                            label: (_dailyState?.pendingFriendRequestsCount ?? 0) > 0
+                                ? 'Friends (${_dailyState!.pendingFriendRequestsCount})'
+                                : 'Friends',
+                            onTap: () => _openLeaderboard(appState, initialTab: 1),
+                          ),
+                          const SizedBox(width: 8),
+                          _MiniHubButton(
+                            icon: Icons.leaderboard_rounded,
+                            label: 'Ranks',
+                            onTap: () => _openLeaderboard(appState, initialTab: 0),
+                          ),
+                        ],
+                      ),
+                    ),
 
-                  // Daily Challenge Card (Matching Visual Reference)
-                  SpenteeCard(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text(
-                              'Daily Challenge',
+                  if (_isPreviewActive)
+                    Container(
+                      key: const ValueKey('games_dev_preview_banner'),
+                      margin: const EdgeInsets.only(bottom: 14),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF221A08),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: AppTheme.accentAmber.withValues(alpha: 0.7),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.science_rounded,
+                            color: AppTheme.accentAmber,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 8),
+                          const Expanded(
+                            child: Text(
+                              'DEV PREVIEW • Local generated puzzle (not live Firebase)',
                               style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 16,
+                                color: Color(0xFFFFE082),
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            key: const ValueKey('games_dev_preview_exit_btn'),
+                            onPressed: () => _exitPreviewMode(appState),
+                            child: const Text(
+                              'Exit',
+                              style: TextStyle(
+                                color: AppTheme.primaryMint,
                                 fontWeight: FontWeight.w800,
                               ),
                             ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: AppTheme.bgSurface,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: AppTheme.borderSubtle),
-                              ),
-                              child: Row(
-                                children: [
-                                  const Icon(Icons.access_time_rounded, color: AppTheme.accentCyan, size: 13),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    _formattedCountdown,
-                                    style: const TextStyle(
-                                      color: AppTheme.accentCyan,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
+                          ),
+                        ],
+                      ),
+                    ),
+
+                  if (!_isPreviewActive &&
+                      _errorMessage != null &&
+                      _dailyState == null)
+                    Container(
+                      key: const ValueKey('games_connection_error_banner'),
+                      margin: const EdgeInsets.only(bottom: 14),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1A1B2E),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: AppTheme.accentOrange.withValues(alpha: 0.45),
                         ),
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            Container(
-                              width: 56,
-                              height: 56,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: AppTheme.primaryMint.withValues(alpha: 0.15),
-                                border: Border.all(
-                                  color: AppTheme.primaryMint.withValues(alpha: 0.4),
-                                  width: 1.5,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.wifi_off_rounded,
+                                color: AppTheme.accentOrange,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  _errorMessage!,
+                                  style: const TextStyle(
+                                    color: Color(0xFFE2ECF3),
+                                    fontSize: 12.5,
+                                  ),
                                 ),
                               ),
-                              child: const Center(
-                                child: Icon(
-                                  Icons.extension_rounded,
+                              TextButton(
+                                key: const ValueKey('games_connection_retry_btn'),
+                                onPressed: _loading
+                                    ? null
+                                    : () => _loadGameState(appState),
+                                child: const Text(
+                                  'Retry',
+                                  style: TextStyle(
+                                    color: AppTheme.primaryMint,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (!kReleaseMode &&
+                              ConnectService.canEnableLocalPreview()) ...[
+                            const SizedBox(height: 10),
+                            OutlinedButton.icon(
+                              key: const ValueKey('games_dev_preview_btn'),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AppTheme.primaryMint,
+                                side: const BorderSide(
                                   color: AppTheme.primaryMint,
-                                  size: 28,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 14),
-                            const Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    "Today's Puzzle",
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  SizedBox(height: 3),
-                                  Text(
-                                    'Complete it now and climb the global leaderboard!',
-                                    style: TextStyle(
-                                      color: AppTheme.textGrey,
-                                      fontSize: 12,
-                                      height: 1.3,
-                                    ),
-                                  ),
-                                ],
+                              onPressed: _loading
+                                  ? null
+                                  : () => _activatePreviewMode(appState),
+                              icon: const Icon(Icons.science_rounded, size: 17),
+                              label: const Text(
+                                'Play Local Dev Preview',
+                                style: TextStyle(fontWeight: FontWeight.w800),
                               ),
                             ),
                           ],
+                        ],
+                      ),
+                    ),
+
+                  // 1. Connect (Live Daily Challenge Card)
+                  InkWell(
+                    key: const ValueKey('games_connect_card'),
+                    onTap: () => _openConnect(appState),
+                    borderRadius: BorderRadius.circular(24),
+                    child: Container(
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF062126).withValues(alpha: 0.95),
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(
+                          color: AppTheme.primaryMint.withValues(alpha: 0.72),
+                          width: 1.5,
                         ),
-                        const SizedBox(height: 18),
-                        NeonButton(
-                          text: 'Play Now',
-                          icon: Icons.play_arrow_rounded,
-                          onPressed: () => _openPlayableMathRush(context),
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppTheme.primaryMint.withValues(alpha: 0.14),
+                            blurRadius: 20,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        children: [
+                          const ConnectIconBadge(size: 72),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Connect',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w900,
+                                    letterSpacing: -0.3,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                const Text(
+                                  'Match numbers, fill the grid.',
+                                  style: TextStyle(
+                                    color: Color(0xFFAABCCB),
+                                    fontSize: 13.5,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.primaryMint,
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: Text(
+                                    statusBadge,
+                                    style: const TextStyle(
+                                      color: AppTheme.bgDark,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Container(
+                            width: 46,
+                            height: 46,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: const Color(0xFF04191D),
+                              border: Border.all(
+                                color: AppTheme.primaryMint,
+                                width: 1.5,
+                              ),
+                            ),
+                            child: const Icon(
+                              Icons.play_arrow_rounded,
+                              color: AppTheme.primaryMint,
+                              size: 26,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 14),
+
+                  // 2. Numix (Live Missing Number Challenge Card)
+                  _PlayableGameHubCard(
+                    key: const ValueKey('games_numix_card'),
+                    title: 'Numix',
+                    subtitle: 'Find the missing number.',
+                    badgeText: _numixBadgeText(),
+                    accentColor: const Color(0xFF38BDF8),
+                    iconWidget: const NumixIconBadge(size: 72),
+                    onTap: () => _openNumix(appState),
+                  ),
+
+                  const SizedBox(height: 14),
+
+                  // 3. Memora (Live Memory Match Challenge Card)
+                  _PlayableGameHubCard(
+                    key: const ValueKey('games_memora_card'),
+                    title: 'Memora',
+                    subtitle: 'Match cards, test your memory.',
+                    badgeText: _memoraBadgeText(),
+                    accentColor: const Color(0xFFA855F7),
+                    iconWidget: const MemoraIconBadge(size: 72),
+                    onTap: () => _openMemora(appState),
+                  ),
+
+                  const SizedBox(height: 18),
+
+                  // Daily 12:00 PM IST Schedule Countdown Strip
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF061520),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: const Color(0xFF103144)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.schedule_rounded,
+                          color: AppTheme.primaryMint,
+                          size: 18,
+                        ),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'New daily puzzle at 12:00 PM IST',
+                            style: TextStyle(
+                              color: AppTheme.textGrey,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          ConnectSchedule.formatCountdown(_nextPuzzleCountdown),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ],
                     ),
                   ),
                 ],
-
-                const SizedBox(height: 30),
-              ],
+              ),
             ),
           ),
         ),
       ),
     );
   }
-
-  Widget _buildMyStatsView() {
-    return Column(
-      children: [
-        SpenteeCard(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Player Profile: You',
-                style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 16),
-              const Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  _StatBox(title: 'Puzzles Solved', value: '14', color: AppTheme.primaryMint),
-                  _StatBox(title: 'Best Speed', value: '00:42', color: AppTheme.accentCyan),
-                  _StatBox(title: 'Win Streak', value: '5 Days', color: AppTheme.accentOrange),
-                ],
-              ),
-              const SizedBox(height: 20),
-              const Divider(color: AppTheme.borderSubtle),
-              const SizedBox(height: 12),
-              const Text(
-                'Financial IQ: Level 4 (Savvy Saver)',
-                style: TextStyle(color: AppTheme.accentYellow, fontWeight: FontWeight.w700, fontSize: 13),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
 }
 
-class _StatBox extends StatelessWidget {
-  final String title;
-  final String value;
-  final Color color;
-
-  const _StatBox({required this.title, required this.value, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Text(value, style: TextStyle(color: color, fontSize: 20, fontWeight: FontWeight.w900)),
-        const SizedBox(height: 4),
-        Text(title, style: const TextStyle(color: AppTheme.textGrey, fontSize: 11)),
-      ],
-    );
-  }
-}
-
-class _GameTabPill extends StatelessWidget {
+class _MiniHubButton extends StatelessWidget {
+  final IconData icon;
   final String label;
-  final bool isSelected;
   final VoidCallback onTap;
 
-  const _GameTabPill({
+  const _MiniHubButton({
+    required this.icon,
     required this.label,
-    required this.isSelected,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: isSelected ? AppTheme.primaryMint : Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              color: isSelected ? AppTheme.bgDark : AppTheme.textGrey,
-              fontWeight: FontWeight.w700,
-              fontSize: 13,
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: const Color(0xFF052424),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFF12544A)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: AppTheme.primaryMint, size: 15),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
             ),
-          ),
+          ],
         ),
       ),
     );
   }
 }
 
-/// Interactive Playable Quick Math Demo Game Sheet
-class _PlayableMathGameSheet extends StatefulWidget {
-  const _PlayableMathGameSheet();
+class _PlayableGameHubCard extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final String badgeText;
+  final Color accentColor;
+  final Widget iconWidget;
+  final VoidCallback onTap;
 
-  @override
-  State<_PlayableMathGameSheet> createState() => _PlayableMathGameSheetState();
-}
-
-class _PlayableMathGameSheetState extends State<_PlayableMathGameSheet> {
-  int _score = 0;
-  int _qIndex = 0;
-  bool _finished = false;
-
-  final List<Map<String, dynamic>> _questions = const [
-    {
-      'q': '₹250 spent on coffee + ₹80 bus fare = ?',
-      'options': ['₹330', '₹350', '₹320', '₹310'],
-      'ans': 0,
-    },
-    {
-      'q': 'If you save 20% of ₹25,000, how much do you save?',
-      'options': ['₹4,000', '₹5,000', '₹6,000', '₹3,500'],
-      'ans': 1,
-    },
-    {
-      'q': 'Cut 3 food deliveries of ₹400 each per month. Total saved?',
-      'options': ['₹1,000', '₹1,500', '₹1,200', '₹800'],
-      'ans': 2,
-    },
-  ];
-
-  void _answer(int selectedIndex) {
-    if (selectedIndex == _questions[_qIndex]['ans']) {
-      _score += 10;
-    }
-    if (_qIndex < _questions.length - 1) {
-      setState(() {
-        _qIndex++;
-      });
-    } else {
-      setState(() {
-        _finished = true;
-      });
-    }
-  }
+  const _PlayableGameHubCard({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.badgeText,
+    required this.accentColor,
+    required this.iconWidget,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final activeCurrency =
-        AppStateScope.maybeOf(context)?.selectedCurrency ??
-        AppCurrencies.activeCurrency;
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Math Rush • Live Demo',
-                style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-              IconButton(
-                icon: const Icon(Icons.close_rounded, color: AppTheme.textGrey),
-                onPressed: () => Navigator.pop(context),
-              ),
-            ],
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(24),
+      child: Container(
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: const Color(0xFF062126).withValues(alpha: 0.95),
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(
+            color: accentColor.withValues(alpha: 0.65),
+            width: 1.5,
           ),
-          const SizedBox(height: 16),
-          if (!_finished) ...[
-            Text(
-              'Question ${_qIndex + 1} of ${_questions.length}',
-              style: const TextStyle(color: AppTheme.accentCyan, fontSize: 13, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: AppTheme.bgSurface,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppTheme.borderColor),
-              ),
-              child: Text(
-                AppCurrencies.applyCurrencySymbolToText(
-                  _questions[_qIndex]['q'] as String,
-                  currency: activeCurrency,
-                ),
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-              ),
-            ),
-            const SizedBox(height: 20),
-            Column(
-              children: List.generate(4, (index) {
-                final rawOption = (_questions[_qIndex]['options'] as List<String>)[index];
-                final optionText = AppCurrencies.applyCurrencySymbolToText(
-                  rawOption,
-                  currency: activeCurrency,
-                );
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        side: const BorderSide(color: AppTheme.borderSubtle),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                      ),
-                      onPressed: () => _answer(index),
-                      child: Text(optionText, style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
-                    ),
-                  ),
-                );
-              }),
-            ),
-          ] else ...[
-            const Icon(Icons.military_tech_rounded, color: AppTheme.accentYellow, size: 64),
-            const SizedBox(height: 12),
-            const Text(
-              'Challenge Complete!',
-              style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Score: $_score Points • Solved in 00:38',
-              style: const TextStyle(color: AppTheme.primaryMint, fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 20),
-            NeonButton(
-              text: 'View on Leaderboard',
-              onPressed: () {
-                Navigator.pop(context);
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const LeaderboardScreen()),
-                );
-              },
+          boxShadow: [
+            BoxShadow(
+              color: accentColor.withValues(alpha: 0.14),
+              blurRadius: 18,
+              offset: const Offset(0, 6),
             ),
           ],
-        ],
+        ),
+        child: Row(
+          children: [
+            iconWidget,
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: -0.3,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(
+                      color: Color(0xFFAABCCB),
+                      fontSize: 13.5,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: accentColor,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Text(
+                      badgeText,
+                      style: const TextStyle(
+                        color: AppTheme.bgDark,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: const Color(0xFF04191D),
+                border: Border.all(color: accentColor, width: 1.5),
+              ),
+              child: Icon(
+                Icons.play_arrow_rounded,
+                color: accentColor,
+                size: 26,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

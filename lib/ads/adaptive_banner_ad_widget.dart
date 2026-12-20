@@ -25,8 +25,10 @@ class AdaptiveBannerAdWidget extends StatefulWidget {
 }
 
 class _AdaptiveBannerAdWidgetState extends State<AdaptiveBannerAdWidget> {
-  BannerAd? _bannerAd;
+  BannerAd? _loadedBannerAd;
+  BannerAd? _pendingBannerAd;
   bool _isLoaded = false;
+  bool _isTestLoaded = false;
   bool _isLoading = false;
   bool _hasFailed = false;
   double _lastWidth = 0;
@@ -49,8 +51,8 @@ class _AdaptiveBannerAdWidgetState extends State<AdaptiveBannerAdWidget> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.adUnitId != widget.adUnitId ||
         oldWidget.isActive != widget.isActive) {
-      if (!widget.isActive && _isLoading && _bannerAd == null) {
-        _loadGeneration++;
+      if (!widget.isActive && _isLoading) {
+        _disposePendingAd();
         _isLoading = false;
       }
       if (oldWidget.adUnitId != widget.adUnitId) {
@@ -64,32 +66,56 @@ class _AdaptiveBannerAdWidgetState extends State<AdaptiveBannerAdWidget> {
   void dispose() {
     AdConsentService.instance.removeListener(_onConsentChanged);
     _loadGeneration++;
-    _bannerAd?.dispose();
-    _bannerAd = null;
+    final loaded = _loadedBannerAd;
+    final pending = _pendingBannerAd;
+    _loadedBannerAd = null;
+    _pendingBannerAd = null;
+    _isLoaded = false;
+    _isTestLoaded = false;
+    _isLoading = false;
+    loaded?.dispose();
+    pending?.dispose();
     super.dispose();
   }
 
   void _onConsentChanged() {
     if (!mounted) return;
     if (!AdConsentService.instance.canLoadAds) {
-      if (_bannerAd != null || _isLoading || _isLoaded || _hasFailed) {
+      if (_loadedBannerAd != null ||
+          _pendingBannerAd != null ||
+          _isLoading ||
+          _isLoaded ||
+          _isTestLoaded ||
+          _hasFailed) {
         setState(() {
           _disposeCurrentAd();
         });
       }
       return;
     }
-    _maybeLoadAd();
+    _maybeLoadAd(fromAsyncListener: true);
+  }
+
+  void _disposePendingAd() {
+    _loadGeneration++;
+    final pending = _pendingBannerAd;
+    _pendingBannerAd = null;
+    pending?.dispose();
   }
 
   void _disposeCurrentAd() {
     _loadGeneration++;
-    _bannerAd?.dispose();
-    _bannerAd = null;
+    final loaded = _loadedBannerAd;
+    final pending = _pendingBannerAd;
+    _loadedBannerAd = null;
+    _pendingBannerAd = null;
     _isLoaded = false;
+    _isTestLoaded = false;
     _isLoading = false;
     _hasFailed = false;
     _lastWidth = 0;
+    loaded?.dispose();
+    pending?.dispose();
   }
 
   bool get _canAttemptAdLoad =>
@@ -97,15 +123,21 @@ class _AdaptiveBannerAdWidgetState extends State<AdaptiveBannerAdWidget> {
       AdConsentService.instance.canLoadAds &&
       AdIds.isValidAdUnitForLoad(widget.adUnitId);
 
-  Future<void> _maybeLoadAd() async {
+  Future<void> _maybeLoadAd({bool fromAsyncListener = false}) async {
     if (!mounted) return;
 
     if (!AdConsentService.instance.canLoadAds ||
         !AdIds.isValidAdUnitForLoad(widget.adUnitId)) {
-      if (_bannerAd != null || _isLoading || _isLoaded) {
-        setState(() {
+      if (_loadedBannerAd != null ||
+          _pendingBannerAd != null ||
+          _isLoading ||
+          _isLoaded ||
+          _isTestLoaded) {
+        if (fromAsyncListener) {
+          setState(_disposeCurrentAd);
+        } else {
           _disposeCurrentAd();
-        });
+        }
       }
       return;
     }
@@ -116,11 +148,17 @@ class _AdaptiveBannerAdWidgetState extends State<AdaptiveBannerAdWidget> {
 
     final double width = MediaQuery.of(context).size.width;
     if (width <= 0) return;
-    if ((_bannerAd != null || _isLoading) && (width - _lastWidth).abs() < 1) {
+    final bool hasActiveOrLoading =
+        _loadedBannerAd != null || _isTestLoaded || _isLoading;
+    if (hasActiveOrLoading && (width - _lastWidth).abs() < 1) {
       return;
     }
 
-    _disposeCurrentAd();
+    if (fromAsyncListener) {
+      setState(_disposeCurrentAd);
+    } else {
+      _disposeCurrentAd();
+    }
     _lastWidth = width;
     _isLoading = true;
     final int gen = _loadGeneration;
@@ -134,7 +172,7 @@ class _AdaptiveBannerAdWidgetState extends State<AdaptiveBannerAdWidget> {
         }
         setState(() {
           _isLoading = false;
-          _isLoaded = true;
+          _isTestLoaded = true;
           _hasFailed = false;
         });
         return;
@@ -154,18 +192,24 @@ class _AdaptiveBannerAdWidgetState extends State<AdaptiveBannerAdWidget> {
         return;
       }
 
-      final ad = BannerAd(
+      late final BannerAd ad;
+      ad = BannerAd(
         adUnitId: widget.adUnitId,
         size: adaptiveSize,
         request: const AdRequest(),
         listener: BannerAdListener(
           onAdLoaded: (loadedAd) {
             debugPrint('AdaptiveBannerAdWidget(${widget.adUnitId}): banner loaded');
-            if (!mounted || gen != _loadGeneration || !_canAttemptAdLoad) {
+            if (!mounted ||
+                gen != _loadGeneration ||
+                !_canAttemptAdLoad ||
+                !identical(loadedAd, _pendingBannerAd)) {
               loadedAd.dispose();
               return;
             }
+            _pendingBannerAd = null;
             setState(() {
+              _loadedBannerAd = loadedAd as BannerAd;
               _isLoaded = true;
               _isLoading = false;
               _hasFailed = false;
@@ -173,10 +217,13 @@ class _AdaptiveBannerAdWidgetState extends State<AdaptiveBannerAdWidget> {
           },
           onAdFailedToLoad: (failedAd, err) {
             debugPrint('Adaptive banner failed to load: $err');
+            if (identical(_pendingBannerAd, failedAd)) {
+              _pendingBannerAd = null;
+            }
             failedAd.dispose();
             if (mounted && gen == _loadGeneration) {
               setState(() {
-                _bannerAd = null;
+                _loadedBannerAd = null;
                 _isLoaded = false;
                 _isLoading = false;
                 _hasFailed = true;
@@ -185,15 +232,19 @@ class _AdaptiveBannerAdWidgetState extends State<AdaptiveBannerAdWidget> {
           },
         ),
       );
-      _bannerAd = ad;
+      _pendingBannerAd = ad;
       debugPrint('AdaptiveBannerAdWidget(${widget.adUnitId}): requesting BannerAd.load (isActive=${widget.isActive})');
       await ad.load();
     } catch (e) {
       debugPrint('Adaptive banner initialization skipped: $e');
+      final pending = _pendingBannerAd;
+      _pendingBannerAd = null;
+      pending?.dispose();
       if (mounted && gen == _loadGeneration) {
         setState(() {
-          _bannerAd = null;
+          _loadedBannerAd = null;
           _isLoaded = false;
+          _isTestLoaded = false;
           _isLoading = false;
           _hasFailed = true;
         });
@@ -206,7 +257,11 @@ class _AdaptiveBannerAdWidgetState extends State<AdaptiveBannerAdWidget> {
     if (!_canAttemptAdLoad || _hasFailed) {
       return const SizedBox.shrink();
     }
-    if (!_isLoaded || _bannerAd == null) {
+    if (_isTestLoaded) {
+      return const SizedBox(height: 50);
+    }
+    final BannerAd? readyAd = _loadedBannerAd;
+    if (!_isLoaded || readyAd == null) {
       if (_isLoading && _canAttemptAdLoad) {
         return const SizedBox(height: 50);
       }
@@ -214,9 +269,12 @@ class _AdaptiveBannerAdWidgetState extends State<AdaptiveBannerAdWidget> {
     }
     return Center(
       child: SizedBox(
-        width: _bannerAd!.size.width.toDouble(),
-        height: _bannerAd!.size.height.toDouble(),
-        child: AdWidget(ad: _bannerAd!),
+        width: readyAd.size.width.toDouble(),
+        height: readyAd.size.height.toDouble(),
+        child: AdWidget(
+          key: ObjectKey(readyAd),
+          ad: readyAd,
+        ),
       ),
     );
   }

@@ -13,6 +13,8 @@ import 'category_breakdown_screen.dart';
 import '../ads/adaptive_banner_ad_widget.dart';
 import '../ads/ad_ids.dart';
 import '../utils/app_currency.dart';
+import '../widgets/common_widgets.dart';
+import 'profile_screen.dart';
 
 /// Data model for category expense breakdown
 class _CategoryBreakdown {
@@ -60,8 +62,13 @@ typedef _PeriodMode = PeriodMode;
 /// Redesigned to closely match the reference fintech design.
 class InsightsScreen extends StatefulWidget {
   final bool isAdActive;
+  final VoidCallback? onOpenProfile;
 
-  const InsightsScreen({super.key, this.isAdActive = true});
+  const InsightsScreen({
+    super.key,
+    this.isAdActive = true,
+    this.onOpenProfile,
+  });
 
   @override
   State<InsightsScreen> createState() => _InsightsScreenState();
@@ -604,6 +611,24 @@ class _InsightsScreenState extends State<InsightsScreen> {
               ],
             ),
           ),
+        ),
+        const SizedBox(width: 8),
+        MascotAvatar(
+          key: const ValueKey('top_right_insights_profile_button'),
+          size: 38,
+          initials: AppStateScope.of(context).userName.isNotEmpty
+              ? AppStateScope.of(context).userName[0]
+              : 'A',
+          hasGlow: true,
+          onTap: () {
+            if (widget.onOpenProfile != null) {
+              widget.onOpenProfile!();
+            } else {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const ProfileScreen()),
+              );
+            }
+          },
         ),
       ],
     );
