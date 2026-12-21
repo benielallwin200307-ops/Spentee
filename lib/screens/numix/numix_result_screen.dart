@@ -58,9 +58,11 @@ class _NumixResultScreenState extends State<NumixResultScreen> {
     final rankLabel = r.isLocalPreview
         ? 'Local Preview'
         : (r.globalRank != null ? '#${r.globalRank}' : 'Ranked');
+    final statusText = r.isFailed ? 'Failed' : 'Completed';
     final text = '${prefix}Spentee Numix (${ConnectSchedule.formatShortDateLabel(r.dateKey)})\n'
         'Difficulty: ${r.difficulty.label}\n'
-        'Accuracy: ${r.accuracyPercent}% (${r.correctCount}/${r.totalQuestions})\n'
+        'Status: $statusText\n'
+        'Score: ${r.correctCount}/${r.totalQuestions} (Wrong: ${r.incorrectCount}, Lives used: ${r.livesUsed}/${r.maxLives})\n'
         'Time: ${ConnectSchedule.formatDurationClock(r.completionTimeMs)}\n'
         'Global Rank: $rankLabel';
 
@@ -125,23 +127,34 @@ class _NumixResultScreenState extends State<NumixResultScreen> {
                   height: 84,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: const Color(0xFF1F1D0E),
+                    color: r.isFailed
+                        ? const Color(0xFF28121C)
+                        : const Color(0xFF1F1D0E),
                     border: Border.all(
-                      color: AppTheme.accentYellow.withValues(alpha: 0.65),
+                      color: (r.isFailed
+                              ? AppTheme.accentPink
+                              : AppTheme.accentYellow)
+                          .withValues(alpha: 0.65),
                       width: 1.5,
                     ),
                   ),
-                  child: const Icon(
-                    Icons.emoji_events_rounded,
-                    color: AppTheme.accentYellow,
-                    size: 46,
+                  child: Icon(
+                    r.isFailed
+                        ? Icons.heart_broken_rounded
+                        : Icons.emoji_events_rounded,
+                    color: r.isFailed
+                        ? AppTheme.accentPink
+                        : AppTheme.accentYellow,
+                    size: 44,
                   ),
                 ),
                 const SizedBox(height: 14),
                 Text(
                   r.isLocalPreview
                       ? 'Local Test Result (Dev Preview)'
-                      : 'Numix Challenge Complete!',
+                      : (r.isFailed
+                          ? 'Numix Challenge Failed'
+                          : 'Numix Challenge Complete!'),
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     color: Colors.white,
@@ -154,7 +167,9 @@ class _NumixResultScreenState extends State<NumixResultScreen> {
                 Text(
                   r.isLocalPreview
                       ? 'Completed locally on device. Official ranking starts after Firebase deploy.'
-                      : 'Great math focus, ${profile.displayName}!',
+                      : (r.isFailed
+                          ? 'All ${r.maxLives} lives used, ${profile.displayName}. Your score is recorded!'
+                          : 'Great math focus, ${profile.displayName}!'),
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     color: AppTheme.textGrey,
@@ -179,18 +194,21 @@ class _NumixResultScreenState extends State<NumixResultScreen> {
                   child: Column(
                     children: [
                       _MetricLine(
-                        label: 'Total Questions',
-                        value: '${r.totalQuestions}',
+                        label: 'Challenge Status',
+                        value: r.isFailed ? 'Failed' : 'Completed',
+                        valueColor: r.isFailed
+                            ? AppTheme.accentPink
+                            : AppTheme.primaryMint,
                       ),
                       const Divider(color: Color(0xFF123042), height: 20),
                       _MetricLine(
                         label: 'Correct Answers',
-                        value: '${r.correctCount}',
+                        value: '${r.correctCount}/${r.totalQuestions}',
                         valueColor: AppTheme.primaryMint,
                       ),
                       const Divider(color: Color(0xFF123042), height: 20),
                       _MetricLine(
-                        label: 'Incorrect Answers',
+                        label: 'Wrong Answers',
                         value: '${r.incorrectCount}',
                         valueColor: r.incorrectCount > 0
                             ? AppTheme.accentPink
@@ -198,15 +216,15 @@ class _NumixResultScreenState extends State<NumixResultScreen> {
                       ),
                       const Divider(color: Color(0xFF123042), height: 20),
                       _MetricLine(
-                        label: 'Accuracy',
-                        value: '${r.accuracyPercent}%',
-                        valueColor: r.accuracyPercent >= 50
-                            ? AppTheme.primaryMint
-                            : AppTheme.accentAmber,
+                        label: 'Lives Used',
+                        value: '${r.livesUsed} / ${r.maxLives}',
+                        valueColor: r.livesUsed >= r.maxLives
+                            ? AppTheme.accentPink
+                            : Colors.white,
                       ),
                       const Divider(color: Color(0xFF123042), height: 20),
                       _MetricLine(
-                        label: 'Completion Time',
+                        label: 'Time Taken',
                         value: ConnectSchedule.formatDurationClock(
                           r.completionTimeMs,
                         ),

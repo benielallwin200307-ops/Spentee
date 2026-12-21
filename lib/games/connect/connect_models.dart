@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 /// Difficulty levels for Spentee Connect matching the weekly IST schedule.
 enum ConnectDifficulty {
@@ -204,14 +205,20 @@ class ConnectSchedule {
   }
 
   static String formatDurationClock(int totalMs) {
-    final safeSeconds = (totalMs / 1000).floor().clamp(0, 86400);
-    final mins = safeSeconds ~/ 60;
+    final safeSeconds = math.max(0, (totalMs / 1000).floor());
+    final hours = safeSeconds ~/ 3600;
+    final mins = (safeSeconds % 3600) ~/ 60;
     final secs = safeSeconds % 60;
+    if (hours > 0) {
+      return '${hours.toString().padLeft(2, '0')}:'
+          '${mins.toString().padLeft(2, '0')}:'
+          '${secs.toString().padLeft(2, '0')}';
+    }
     return '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
   }
 
   static String formatDurationWords(int totalMs) {
-    final safeSeconds = (totalMs / 1000).round().clamp(1, 86400);
+    final safeSeconds = math.max(1, (totalMs / 1000).round());
     final mins = safeSeconds ~/ 60;
     final secs = safeSeconds % 60;
     if (mins <= 0) {

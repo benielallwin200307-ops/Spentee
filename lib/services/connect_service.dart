@@ -50,11 +50,20 @@ class ConnectService {
   /// Exposes configured test storage override to sibling game services.
   Directory? get configuredStorageDirOverride => testStorageDirOverride;
 
+  /// Optional test clock override to simulate 11:59 AM / 12:00 PM / 12:01 PM IST rollovers.
+  @visibleForTesting
+  DateTime Function()? testClock;
+
+  DateTime currentTime() => testClock?.call() ?? DateTime.now();
+
+  DateTime _now() => currentTime();
+
   final Map<String, Map<String, dynamic>> _memCacheByUid = {};
 
   /// Development-only local preview state. Strictly impossible in release builds.
   bool _localPreviewActive = false;
   final Map<String, _LocalPreviewUserRecord> _previewRecordsByUid = {};
+  final Map<String, _LocalConnectPreviewStats> _previewStatsByUid = {};
 
   /// Returns true only in non-release builds (`!kReleaseMode`).
   static bool canEnableLocalPreview({bool isRelease = kReleaseMode}) =>
@@ -103,6 +112,8 @@ class ConnectService {
   void resetLocalPreviewForTesting() {
     _localPreviewActive = false;
     _previewRecordsByUid.clear();
+    _previewStatsByUid.clear();
+    testClock = null;
   }
 
   @visibleForTesting
@@ -110,6 +121,26 @@ class ConnectService {
     _memCacheByUid.clear();
     _localPreviewActive = false;
     _previewRecordsByUid.clear();
+    _previewStatsByUid.clear();
+    testClock = null;
+  }
+
+  @visibleForTesting
+  ConnectAttemptSnapshot? getPreviewAttemptForTesting(
+    String uid,
+    String dateKey,
+  ) {
+    final rec = _previewRecordsByUid['${uid}_$dateKey'];
+    if (rec == null) return null;
+    return ConnectAttemptSnapshot(
+      dateKey: rec.puzzle.dateKey,
+      status: rec.completed
+          ? 'completed'
+          : (rec.startedAtMs > 0 ? 'in_progress' : 'not_started'),
+      startedAtMs: rec.startedAtMs,
+      completionTimeMs: rec.completionTimeMs,
+      draftPaths: rec.draftPaths,
+    );
   }
 
   String _safeUidKey(String uid) {
@@ -178,6 +209,11 @@ class ConnectService {
     String dateKey,
   ) async {
     final state = await _readLocalState(uid);
+    final draftsByDate = state['draftsByDate'];
+    if (draftsByDate is Map && draftsByDate[dateKey] is Map) {
+      final entry = Map<String, dynamic>.from(draftsByDate[dateKey] as Map);
+      return ConnectAttemptSnapshot.decodePaths(entry['draftPaths']);
+    }
     if (state['draftDateKey']?.toString() != dateKey) {
       return {};
     }
@@ -190,18 +226,38 @@ class ConnectService {
     Map<int, List<GridPoint>> paths,
   ) async {
     final state = await _readLocalState(uid);
+    final draftsByDate = state['draftsByDate'] is Map
+        ? Map<String, dynamic>.from(state['draftsByDate'] as Map)
+        : <String, dynamic>{};
+    draftsByDate[dateKey] = {
+      'draftPaths': ConnectAttemptSnapshot.encodePaths(paths),
+      'draftUpdatedAtMs': _now().millisecondsSinceEpoch,
+    };
+    state['draftsByDate'] = draftsByDate;
     state['draftDateKey'] = dateKey;
     state['draftPaths'] = ConnectAttemptSnapshot.encodePaths(paths);
-    state['draftUpdatedAtMs'] = DateTime.now().millisecondsSinceEpoch;
+    state['draftUpdatedAtMs'] = _now().millisecondsSinceEpoch;
     await _writeLocalState(uid, state);
   }
 
   Future<void> clearLocalDraftPaths(String uid, String dateKey) async {
     final state = await _readLocalState(uid);
+    bool modified = false;
+    if (state['draftsByDate'] is Map) {
+      final draftsByDate =
+          Map<String, dynamic>.from(state['draftsByDate'] as Map);
+      if (draftsByDate.remove(dateKey) != null) {
+        state['draftsByDate'] = draftsByDate;
+        modified = true;
+      }
+    }
     if (state['draftDateKey']?.toString() == dateKey) {
       state.remove('draftDateKey');
       state.remove('draftPaths');
       state.remove('draftUpdatedAtMs');
+      modified = true;
+    }
+    if (modified) {
       await _writeLocalState(uid, state);
     }
   }
@@ -359,26 +415,45 @@ class ConnectService {
 
   // ─── Debug-Only Local Preview State Machine ────────────────────────────────
 
-  String _resolvePreviewUid() {
+  String _resolvePreviewUid([String? fallbackUid]) {
     if (Firebase.apps.isNotEmpty) {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid != null && uid.isNotEmpty) return uid;
     }
+    if (fallbackUid != null && fallbackUid.trim().isNotEmpty) {
+      return fallbackUid.trim();
+    }
     return 'dev_preview_user';
   }
 
-  _LocalPreviewUserRecord _ensurePreviewRecord(String uid, String displayName) {
+  _LocalConnectPreviewStats _ensurePreviewStats(String uid, String displayName) {
     final safeName =
         displayName.trim().isEmpty ? 'Player' : displayName.trim();
-    return _previewRecordsByUid.putIfAbsent(uid, () {
-      final dateKey = ConnectSchedule.activeDateKeyAt(DateTime.now().toUtc());
+    return _previewStatsByUid.putIfAbsent(
+      uid,
+      () => _LocalConnectPreviewStats(
+        uid: uid,
+        spenteeId: '0000001',
+        displayName: safeName,
+      ),
+    );
+  }
+
+  _LocalPreviewUserRecord _ensurePreviewRecord(
+    String uid,
+    String displayName, {
+    required String dateKey,
+  }) {
+    final stats = _ensurePreviewStats(uid, displayName);
+    final key = '${uid}_$dateKey';
+    return _previewRecordsByUid.putIfAbsent(key, () {
       final bundle = ConnectPuzzleGenerator.generateForDateKey(
         dateKey: dateKey,
       );
       return _LocalPreviewUserRecord(
         uid: uid,
-        spenteeId: '0000001',
-        displayName: safeName,
+        spenteeId: stats.spenteeId,
+        displayName: stats.displayName,
         puzzle: bundle.puzzle,
       );
     });
@@ -389,13 +464,27 @@ class ConnectService {
     Map<String, dynamic> body,
   ) async {
     assert(!kReleaseMode);
-    final uid = _resolvePreviewUid();
+    final uid = _resolvePreviewUid(body['uid']?.toString());
     final displayName = (body['displayName'] ?? 'Player').toString();
-    final rec = _ensurePreviewRecord(uid, displayName);
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final now = _now();
+    final nowMs = now.millisecondsSinceEpoch;
+    final activeDateKey = ConnectSchedule.activeDateKeyAt(now.toUtc());
+    final requestedKey = (body['dateKey'] ?? '').toString().trim();
+    final useRequestedDateKey = action == 'saveDraft' ||
+        action == 'submitAttempt' ||
+        action == 'getLeaderboards';
+    final targetDateKey =
+        useRequestedDateKey && requestedKey.isNotEmpty ? requestedKey : activeDateKey;
+
+    final stats = _ensurePreviewStats(uid, displayName);
+    final rec = _ensurePreviewRecord(
+      uid,
+      displayName,
+      dateKey: targetDateKey,
+    );
     final dateKey = rec.puzzle.dateKey;
     final nextPublishMs =
-        ConnectSchedule.nextPublishUtc(DateTime.now()).millisecondsSinceEpoch;
+        ConnectSchedule.nextPublishUtc(now).millisecondsSinceEpoch;
 
     switch (action) {
       case 'getDailyState':
@@ -404,15 +493,15 @@ class ConnectService {
           'puzzle': rec.puzzle.toJson(),
           'profile': {
             'uid': uid,
-            'spenteeId': rec.spenteeId,
-            'displayName': rec.displayName,
+            'spenteeId': stats.spenteeId,
+            'displayName': stats.displayName,
             'avatarInitial':
-                rec.displayName.isNotEmpty ? rec.displayName[0] : 'P',
+                stats.displayName.isNotEmpty ? stats.displayName[0] : 'P',
             'tutorialCompleted': tutDone,
-            'bestTimeMs': rec.bestTimeMs,
-            'completedCount': rec.completed ? 1 : 0,
-            'currentStreak': rec.completed ? 1 : 0,
-            'longestStreak': rec.completed ? 1 : 0,
+            'bestTimeMs': stats.bestTimeMs,
+            'completedCount': stats.completedCount,
+            'currentStreak': stats.currentStreak,
+            'longestStreak': stats.longestStreak,
             'weeklyCompleted': const <String, bool>{},
           },
           'attempt': {
@@ -424,7 +513,7 @@ class ConnectService {
             'completionTimeMs': rec.completionTimeMs,
             'draftPaths': ConnectAttemptSnapshot.encodePaths(rec.draftPaths),
           },
-          'result': rec.completed ? rec.toResultJson() : null,
+          'result': rec.completed ? rec.toResultJson(bestTimeMs: stats.bestTimeMs) : null,
           'serverNowMs': nowMs,
           'nextPublishAtMs': nextPublishMs,
           'pendingFriendRequestsCount': 0,
@@ -489,13 +578,14 @@ class ConnectService {
             statusCode: 400,
           );
         }
-        final elapsedMs = (nowMs - rec.startedAtMs).clamp(1000, 86400000);
+        final rawElapsed = rec.startedAtMs > 0 ? (nowMs - rec.startedAtMs) : 1000;
+        final elapsedMs = rawElapsed < 1000 ? 1000 : rawElapsed;
         rec.completed = true;
         rec.completionTimeMs = elapsedMs;
-        rec.bestTimeMs = elapsedMs;
         rec.draftPaths = submittedPaths;
+        stats.recordCompletion(dateKey: dateKey, elapsedMs: elapsedMs);
         return {
-          'result': rec.toResultJson(),
+          'result': rec.toResultJson(bestTimeMs: stats.bestTimeMs),
           'isLocalPreview': true,
         };
 
@@ -563,6 +653,7 @@ class ConnectService {
   }) async {
     final data = await _callBackend('getDailyState', {
       'displayName': displayName,
+      if (Firebase.apps.isEmpty && isLocalPreviewActive) 'uid': uid,
     });
     final daily = ConnectDailyState.fromJson(data);
     final localTut = await loadLocalTutorialCompleted(uid);
@@ -626,6 +717,7 @@ class ConnectService {
   }) async {
     final data = await _callBackend('startAttempt', {
       'displayName': displayName,
+      if (Firebase.apps.isEmpty && isLocalPreviewActive) 'uid': uid,
     });
     final attempt = ConnectAttemptSnapshot.fromJson(
       Map<String, dynamic>.from(data['attempt'] as Map),
@@ -654,6 +746,7 @@ class ConnectService {
     await _callBackend('saveDraft', {
       'dateKey': dateKey,
       'paths': ConnectAttemptSnapshot.encodePaths(paths),
+      if (Firebase.apps.isEmpty && isLocalPreviewActive) 'uid': uid,
     });
   }
 
@@ -667,6 +760,7 @@ class ConnectService {
       'displayName': displayName,
       'dateKey': dateKey,
       'paths': ConnectAttemptSnapshot.encodePaths(paths),
+      if (Firebase.apps.isEmpty && isLocalPreviewActive) 'uid': uid,
     });
     await clearLocalDraftPaths(uid, dateKey);
     return ConnectResultSummary.fromJson(
@@ -680,6 +774,7 @@ class ConnectService {
   }) async {
     final data = await _callBackend('getLeaderboards', {
       'dateKey': ?dateKey,
+      if (Firebase.apps.isEmpty && isLocalPreviewActive) 'uid': uid,
     });
     return ConnectLeaderboardData.fromJson(data, currentUid: uid);
   }
@@ -749,6 +844,40 @@ class _HttpJsonResult {
   const _HttpJsonResult(this.statusCode, this.payload);
 }
 
+class _LocalConnectPreviewStats {
+  final String uid;
+  final String spenteeId;
+  final String displayName;
+  int? bestTimeMs;
+  int completedCount = 0;
+  int currentStreak = 0;
+  int longestStreak = 0;
+  String? lastCompletedDateKey;
+
+  _LocalConnectPreviewStats({
+    required this.uid,
+    required this.spenteeId,
+    required this.displayName,
+  });
+
+  void recordCompletion({required String dateKey, required int elapsedMs}) {
+    bestTimeMs = bestTimeMs == null || elapsedMs < bestTimeMs!
+        ? elapsedMs
+        : bestTimeMs;
+    completedCount++;
+    final parsed = ConnectSchedule.parseDateKey(dateKey);
+    final prevKey = parsed == null
+        ? null
+        : ConnectSchedule.formatDateKeyFromIst(
+            parsed.subtract(const Duration(days: 1)),
+          );
+    currentStreak =
+        (prevKey != null && lastCompletedDateKey == prevKey) ? currentStreak + 1 : 1;
+    if (currentStreak > longestStreak) longestStreak = currentStreak;
+    lastCompletedDateKey = dateKey;
+  }
+}
+
 class _LocalPreviewUserRecord {
   final String uid;
   final String spenteeId;
@@ -756,7 +885,6 @@ class _LocalPreviewUserRecord {
   final ConnectPuzzle puzzle;
   int startedAtMs = 0;
   int completionTimeMs = 0;
-  int? bestTimeMs;
   bool completed = false;
   Map<int, List<GridPoint>> draftPaths = {};
 
@@ -767,7 +895,7 @@ class _LocalPreviewUserRecord {
     required this.puzzle,
   });
 
-  Map<String, dynamic> toResultJson() => {
+  Map<String, dynamic> toResultJson({int? bestTimeMs}) => {
         'dateKey': puzzle.dateKey,
         'difficulty': puzzle.difficulty.name,
         'gridSize': puzzle.size,

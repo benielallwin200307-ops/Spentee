@@ -77,9 +77,9 @@ class NumixRulesCard extends StatelessWidget {
           ),
           SizedBox(height: 12),
           _NumixRuleItem(
-            icon: Icons.timer_outlined,
+            icon: Icons.favorite_rounded,
             text:
-                'Finish all 6 sequences before the countdown timer ends.',
+                'You have 3 shared lives across all 6 sequences. Timer counts up with no limit.',
           ),
           SizedBox(height: 12),
           _NumixRuleItem(

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../games/connect/connect_controller.dart';
 import '../../games/connect/connect_models.dart';
@@ -45,7 +46,7 @@ class _ConnectPlayScreenState extends State<ConnectPlayScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
 
-    final localNow = DateTime.now().millisecondsSinceEpoch;
+    final localNow = ConnectService.instance.currentTime().millisecondsSinceEpoch;
     _clockOffsetMs = widget.dailyState.serverNowMs - localNow;
     _startedAtMs = widget.attempt.startedAtMs > 0
         ? widget.attempt.startedAtMs
@@ -71,8 +72,10 @@ class _ConnectPlayScreenState extends State<ConnectPlayScreen>
   }
 
   int _computeElapsedMs() {
-    final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
-    return (serverNow - _startedAtMs).clamp(0, 86400000);
+    final serverNow =
+        ConnectService.instance.currentTime().millisecondsSinceEpoch +
+            _clockOffsetMs;
+    return math.max(0, serverNow - _startedAtMs);
   }
 
   @override

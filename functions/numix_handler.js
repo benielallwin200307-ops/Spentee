@@ -89,13 +89,18 @@ function createNumixHandler({
           });
           break;
         case 'submitAnswer':
+          if (body.timedOut === true) {
+            return sendJson(res, 400, {
+              error: 'timeout_not_supported',
+              message: 'Numix has no time limit; submit an answer option.',
+            });
+          }
           data = await numixService.submitAnswer({
             db,
             uid,
             displayName,
             questionId: body.questionId,
             chosenOption: body.chosenOption,
-            timedOut: Boolean(body.timedOut),
             dateKey: body.dateKey,
             nowMs,
           });

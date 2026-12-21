@@ -31,8 +31,9 @@ class GamesScreen extends StatefulWidget {
   State<GamesScreen> createState() => _GamesScreenState();
 }
 
-class _GamesScreenState extends State<GamesScreen> {
+class _GamesScreenState extends State<GamesScreen> with WidgetsBindingObserver {
   String _loadedUid = '';
+  AppState? _loadedAppState;
   ConnectDailyState? _dailyState;
   NumixDailyState? _numixState;
   MemoraDailyState? _memoraState;
@@ -41,23 +42,60 @@ class _GamesScreenState extends State<GamesScreen> {
   bool _memoraTutorialDone = false;
   bool _loading = false;
   String? _errorMessage;
+  int? _lastTriggeredRolloverTargetMs;
 
   Timer? _countdownTimer;
   Duration _nextPuzzleCountdown = Duration.zero;
 
+  DateTime _now() => ConnectService.instance.currentTime();
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
       _updateCountdown();
     });
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted && _loadedAppState != null) {
+      final now = _now();
+      final nowMs = now.millisecondsSinceEpoch;
+      final expectedKey = ConnectSchedule.activeDateKeyAt(now.toUtc());
+      final needsRefresh = _dailyState == null ||
+          nowMs >= _dailyState!.nextPublishAtMs ||
+          _dailyState!.puzzle.dateKey != expectedKey;
+      if (needsRefresh) {
+        _loadGameState(_loadedAppState!, notifyBeforeAwait: false);
+      }
+    }
+  }
+
   void _updateCountdown() {
-    final targetMs = _dailyState?.nextPublishAtMs ??
-        ConnectSchedule.nextPublishUtc(DateTime.now()).millisecondsSinceEpoch;
-    final diff = targetMs - DateTime.now().millisecondsSinceEpoch;
+    final now = _now();
+    final nowMs = now.millisecondsSinceEpoch;
+    final expectedKey = ConnectSchedule.activeDateKeyAt(now.toUtc());
+    final daily = _dailyState;
+    if (daily != null) {
+      final crossedBoundary =
+          nowMs >= daily.nextPublishAtMs || daily.puzzle.dateKey != expectedKey;
+      if (crossedBoundary &&
+          _lastTriggeredRolloverTargetMs != daily.nextPublishAtMs) {
+        _lastTriggeredRolloverTargetMs = daily.nextPublishAtMs;
+        if (_loadedAppState != null) {
+          unawaited(_loadGameState(_loadedAppState!, notifyBeforeAwait: false));
+        }
+      }
+    }
+
+    final rawTarget = daily?.nextPublishAtMs;
+    final nextNoonMs = ConnectSchedule.nextPublishUtc(now).millisecondsSinceEpoch;
+    final effectiveTarget =
+        (rawTarget != null && rawTarget > nowMs) ? rawTarget : nextNoonMs;
+    final diff = effectiveTarget - nowMs;
     setState(() {
       _nextPuzzleCountdown =
           diff > 0 ? Duration(milliseconds: diff) : Duration.zero;
@@ -68,6 +106,7 @@ class _GamesScreenState extends State<GamesScreen> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final appState = AppStateScope.of(context);
+    _loadedAppState = appState;
     if (appState.userUid != _loadedUid) {
       _loadedUid = appState.userUid;
       _dailyState = null;
@@ -77,6 +116,7 @@ class _GamesScreenState extends State<GamesScreen> {
       _numixTutorialDone = false;
       _memoraTutorialDone = false;
       _errorMessage = null;
+      _lastTriggeredRolloverTargetMs = null;
       _loading = true;
       _loadGameState(appState, notifyBeforeAwait: false);
     }
@@ -84,6 +124,7 @@ class _GamesScreenState extends State<GamesScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _countdownTimer?.cancel();
     super.dispose();
   }
@@ -104,6 +145,7 @@ class _GamesScreenState extends State<GamesScreen> {
       _dailyState = null;
       _numixState = null;
       _memoraState = null;
+      _lastTriggeredRolloverTargetMs = null;
     });
     _loadGameState(appState);
   }

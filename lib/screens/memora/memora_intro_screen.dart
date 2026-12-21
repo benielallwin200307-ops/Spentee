@@ -37,7 +37,13 @@ class _MemoraIntroScreenState extends State<MemoraIntroScreen> {
   @override
   void initState() {
     super.initState();
-    _state = widget.initialDailyState;
+    final activeKey = ConnectSchedule.activeDateKeyAt(
+      MemoraService.instance.currentTime().toUtc(),
+    );
+    final initial = widget.initialDailyState;
+    _state = (initial != null && initial.challenge.dateKey == activeKey)
+        ? initial
+        : null;
     _refreshState(silent: _state != null);
   }
 

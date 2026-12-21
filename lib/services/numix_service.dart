@@ -30,8 +30,17 @@ class NumixService {
   @visibleForTesting
   Directory? testStorageDirOverride;
 
+  @visibleForTesting
+  DateTime Function()? testClock;
+
+  DateTime currentTime() =>
+      testClock?.call() ?? ConnectService.instance.currentTime();
+
+  DateTime _now() => currentTime();
+
   final Map<String, Map<String, dynamic>> _memCacheByUid = {};
   final Map<String, _LocalNumixPreviewRecord> _previewRecordsByUid = {};
+  final Map<String, _LocalNumixPreviewStats> _previewStatsByUid = {};
   bool _localPreviewActive = false;
 
   static bool canEnableLocalPreview({bool isRelease = kReleaseMode}) =>
@@ -79,10 +88,22 @@ class NumixService {
   void resetForTesting() {
     _memCacheByUid.clear();
     _previewRecordsByUid.clear();
+    _previewStatsByUid.clear();
     _localPreviewActive = false;
     testTransport = null;
     testIdTokenProvider = null;
     testStorageDirOverride = null;
+    testClock = null;
+  }
+
+  @visibleForTesting
+  NumixAttemptSnapshot? getPreviewAttemptForTesting(
+    String uid,
+    String dateKey,
+  ) {
+    final rec = _previewRecordsByUid['${uid}_$dateKey'];
+    if (rec == null) return null;
+    return NumixAttemptSnapshot.fromJson(rec.toAttemptJson());
   }
 
   String _safeUidKey(String uid) {
@@ -287,27 +308,43 @@ class NumixService {
     }
   }
 
-  String _resolvePreviewUid() {
+  String _resolvePreviewUid([String? fallbackUid]) {
     if (Firebase.apps.isNotEmpty) {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid != null && uid.isNotEmpty) return uid;
     }
+    if (fallbackUid != null && fallbackUid.trim().isNotEmpty) {
+      return fallbackUid.trim();
+    }
     return 'dev_preview_user';
+  }
+
+  _LocalNumixPreviewStats _ensurePreviewStats(String uid, String displayName) {
+    final safeName =
+        displayName.trim().isEmpty ? 'Player' : displayName.trim();
+    return _previewStatsByUid.putIfAbsent(
+      uid,
+      () => _LocalNumixPreviewStats(
+        uid: uid,
+        spenteeId: '0000001',
+        displayName: safeName,
+      ),
+    );
   }
 
   _LocalNumixPreviewRecord _ensurePreviewRecord(
     String uid,
-    String displayName,
-  ) {
-    final safeName =
-        displayName.trim().isEmpty ? 'Player' : displayName.trim();
-    return _previewRecordsByUid.putIfAbsent(uid, () {
-      final dateKey = ConnectSchedule.activeDateKeyAt(DateTime.now().toUtc());
+    String displayName, {
+    required String dateKey,
+  }) {
+    final stats = _ensurePreviewStats(uid, displayName);
+    final key = '${uid}_$dateKey';
+    return _previewRecordsByUid.putIfAbsent(key, () {
       final bundle = NumixPuzzleGenerator.generateForDateKey(dateKey: dateKey);
       return _LocalNumixPreviewRecord(
         uid: uid,
-        spenteeId: '0000001',
-        displayName: safeName,
+        spenteeId: stats.spenteeId,
+        displayName: stats.displayName,
         bundle: bundle,
       );
     });
@@ -318,13 +355,27 @@ class NumixService {
     Map<String, dynamic> body,
   ) async {
     assert(!kReleaseMode);
-    final uid = _resolvePreviewUid();
+    final uid = _resolvePreviewUid(body['uid']?.toString());
     final displayName = (body['displayName'] ?? 'Player').toString();
-    final rec = _ensurePreviewRecord(uid, displayName);
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final now = _now();
+    final nowMs = now.millisecondsSinceEpoch;
+    final activeDateKey = ConnectSchedule.activeDateKeyAt(now.toUtc());
+    final requestedKey = (body['dateKey'] ?? '').toString().trim();
+    final useRequestedDateKey =
+        action == 'submitAnswer' || action == 'getLeaderboards';
+    final targetDateKey = useRequestedDateKey && requestedKey.isNotEmpty
+        ? requestedKey
+        : activeDateKey;
+
+    final stats = _ensurePreviewStats(uid, displayName);
+    final rec = _ensurePreviewRecord(
+      uid,
+      displayName,
+      dateKey: targetDateKey,
+    );
     final dateKey = rec.bundle.challenge.dateKey;
     final nextPublishMs =
-        ConnectSchedule.nextPublishUtc(DateTime.now()).millisecondsSinceEpoch;
+        ConnectSchedule.nextPublishUtc(now).millisecondsSinceEpoch;
 
     switch (action) {
       case 'getDailyState':
@@ -333,17 +384,17 @@ class NumixService {
           'challenge': rec.bundle.challenge.toJson(),
           'profile': {
             'uid': uid,
-            'spenteeId': rec.spenteeId,
-            'displayName': rec.displayName,
+            'spenteeId': stats.spenteeId,
+            'displayName': stats.displayName,
             'avatarInitial':
-                rec.displayName.isNotEmpty ? rec.displayName[0] : 'P',
+                stats.displayName.isNotEmpty ? stats.displayName[0] : 'P',
             'tutorialCompleted': tutDone,
-            'bestTimeMs': rec.bestTimeMs,
-            'completedCount': rec.completed ? 1 : 0,
-            'currentStreak': rec.completed ? 1 : 0,
+            'bestTimeMs': stats.bestTimeMs,
+            'completedCount': stats.completedCount,
+            'currentStreak': stats.currentStreak,
           },
           'attempt': rec.toAttemptJson(),
-          'result': rec.completed ? rec.toResultJson() : null,
+          'result': rec.completed ? rec.toResultJson(bestTimeMs: stats.bestTimeMs) : null,
           'serverNowMs': nowMs,
           'nextPublishAtMs': nextPublishMs,
           'isLocalPreview': true,
@@ -379,30 +430,52 @@ class NumixService {
             statusCode: 409,
           );
         }
-        final bool timedOut = body['timedOut'] == true;
-        final totalQ = rec.bundle.challenge.questions.length;
-        Map<String, dynamic>? fb;
-
-        if (!timedOut) {
-          final currentQ = rec.bundle.challenge.questions[rec.currentIndex];
-          final correctAns = rec.bundle.answers[currentQ.id]!;
-          final chosen = (body['chosenOption'] as num).toInt();
-          final isCorrect = chosen == correctAns;
-          fb = {
-            'questionId': currentQ.id,
-            'chosenOption': chosen,
-            'correctAnswer': correctAns,
-            'isCorrect': isCorrect,
-          };
-          rec.answersGiven.add(fb);
-          rec.currentIndex++;
-        } else {
-          rec.currentIndex = totalQ;
+        if (body['timedOut'] == true) {
+          throw const ConnectApiException(
+            code: 'timeout_not_supported',
+            message: 'Numix has no time limit.',
+            statusCode: 400,
+          );
         }
+        final totalQ = rec.bundle.challenge.questions.length;
+        final existingWrong =
+            rec.answersGiven.where((a) => a['isCorrect'] != true).length;
+        if (existingWrong >= 3) {
+          throw const ConnectApiException(
+            code: 'no_lives_remaining',
+            message: 'All 3 lives have been used.',
+            statusCode: 409,
+          );
+        }
+
+        final currentQ = rec.bundle.challenge.questions[rec.currentIndex];
+        final reqQid = (body['questionId'] ?? '').toString();
+        if (reqQid.isNotEmpty && reqQid != currentQ.id) {
+          throw const ConnectApiException(
+            code: 'invalid_question_order',
+            message: 'Question out of sync.',
+            statusCode: 400,
+          );
+        }
+        final correctAns = rec.bundle.answers[currentQ.id]!;
+        final chosen = (body['chosenOption'] as num).toInt();
+        final isCorrect = chosen == correctAns;
+        final fb = <String, dynamic>{
+          'questionId': currentQ.id,
+          'chosenOption': chosen,
+          'correctAnswer': correctAns,
+          'isCorrect': isCorrect,
+        };
+        rec.answersGiven.add(fb);
+        rec.currentIndex = rec.answersGiven.length;
 
         final correctCount =
             rec.answersGiven.where((a) => a['isCorrect'] == true).length;
-        final isDone = timedOut || rec.answersGiven.length >= totalQ;
+        final wrongCount = rec.answersGiven.length - correctCount;
+        final livesUsed = wrongCount.clamp(0, 3);
+        final livesRemaining = (3 - livesUsed).clamp(0, 3);
+        final hasFailed = livesRemaining <= 0;
+        final isDone = hasFailed || rec.answersGiven.length >= totalQ;
         if (!isDone) {
           return {
             'completed': false,
@@ -412,19 +485,24 @@ class NumixService {
           };
         }
 
-        final maxMs = rec.bundle.challenge.timeLimitSec * 1000;
-        final elapsedMs = (nowMs - rec.startedAtMs).clamp(1000, maxMs);
+        final rawElapsed = nowMs - rec.startedAtMs;
+        final elapsedMs = rawElapsed < 1000 ? 1000 : rawElapsed;
         rec.completed = true;
+        rec.failed = hasFailed;
         rec.completionTimeMs = elapsedMs;
         rec.accuracyPercent = ((correctCount / totalQ) * 100).round();
-        if (rec.accuracyPercent >= 50) {
-          rec.bestTimeMs = elapsedMs;
+        if (!hasFailed) {
+          stats.recordCompletion(
+            dateKey: dateKey,
+            elapsedMs: elapsedMs,
+            accuracyPercent: rec.accuracyPercent,
+          );
         }
 
         return {
           'completed': true,
           'answerFeedback': fb,
-          'result': rec.toResultJson(),
+          'result': rec.toResultJson(bestTimeMs: stats.bestTimeMs),
           'serverNowMs': nowMs,
         };
 
@@ -482,6 +560,7 @@ class NumixService {
   }) async {
     final data = await _callBackend('getDailyState', {
       'displayName': displayName,
+      if (Firebase.apps.isEmpty && isLocalPreviewActive) 'uid': uid,
     });
     final daily = NumixDailyState.fromJson(data);
     final localTut = await loadLocalTutorialCompleted(uid);
@@ -525,6 +604,7 @@ class NumixService {
   }) async {
     final data = await _callBackend('startAttempt', {
       'displayName': displayName,
+      if (Firebase.apps.isEmpty && isLocalPreviewActive) 'uid': uid,
     });
     return NumixAttemptSnapshot.fromJson(
       Map<String, dynamic>.from(data['attempt'] as Map),
@@ -534,16 +614,18 @@ class NumixService {
   Future<NumixAnswerSubmitResponse> submitAnswer({
     required String displayName,
     required String dateKey,
-    String? questionId,
-    int? chosenOption,
-    bool timedOut = false,
+    required String questionId,
+    required int chosenOption,
   }) async {
+    final fallbackUid =
+        _previewStatsByUid.length == 1 ? _previewStatsByUid.keys.first : null;
     final data = await _callBackend('submitAnswer', {
       'displayName': displayName,
       'dateKey': dateKey,
-      'questionId': ?questionId,
-      'chosenOption': ?chosenOption,
-      'timedOut': timedOut,
+      'questionId': questionId,
+      'chosenOption': chosenOption,
+      if (Firebase.apps.isEmpty && isLocalPreviewActive && fallbackUid != null)
+        'uid': fallbackUid,
     });
     return NumixAnswerSubmitResponse.fromJson(data);
   }
@@ -565,6 +647,44 @@ class _NumixHttpResult {
   const _NumixHttpResult(this.statusCode, this.payload);
 }
 
+class _LocalNumixPreviewStats {
+  final String uid;
+  final String spenteeId;
+  final String displayName;
+  int? bestTimeMs;
+  int completedCount = 0;
+  int currentStreak = 0;
+  String? lastCompletedDateKey;
+
+  _LocalNumixPreviewStats({
+    required this.uid,
+    required this.spenteeId,
+    required this.displayName,
+  });
+
+  void recordCompletion({
+    required String dateKey,
+    required int elapsedMs,
+    required int accuracyPercent,
+  }) {
+    if (accuracyPercent >= 50) {
+      bestTimeMs = bestTimeMs == null || elapsedMs < bestTimeMs!
+          ? elapsedMs
+          : bestTimeMs;
+    }
+    completedCount++;
+    final parsed = ConnectSchedule.parseDateKey(dateKey);
+    final prevKey = parsed == null
+        ? null
+        : ConnectSchedule.formatDateKeyFromIst(
+            parsed.subtract(const Duration(days: 1)),
+          );
+    currentStreak =
+        (prevKey != null && lastCompletedDateKey == prevKey) ? currentStreak + 1 : 1;
+    lastCompletedDateKey = dateKey;
+  }
+}
+
 class _LocalNumixPreviewRecord {
   final String uid;
   final String spenteeId;
@@ -574,8 +694,8 @@ class _LocalNumixPreviewRecord {
   int currentIndex = 0;
   int completionTimeMs = 0;
   int accuracyPercent = 0;
-  int? bestTimeMs;
   bool completed = false;
+  bool failed = false;
   final List<Map<String, dynamic>> answersGiven = [];
 
   _LocalNumixPreviewRecord({
@@ -588,30 +708,43 @@ class _LocalNumixPreviewRecord {
   Map<String, dynamic> toAttemptJson() {
     final correctCount =
         answersGiven.where((a) => a['isCorrect'] == true).length;
+    final wrongCount = answersGiven.length - correctCount;
+    final livesUsed = wrongCount.clamp(0, 3);
+    final livesRemaining = (3 - livesUsed).clamp(0, 3);
     return {
       'dateKey': bundle.challenge.dateKey,
       'status': completed
-          ? 'completed'
+          ? (failed ? 'failed' : 'completed')
           : (startedAtMs > 0 ? 'in_progress' : 'not_started'),
       'startedAtMs': startedAtMs,
       'completionTimeMs': completionTimeMs,
       'currentIndex': currentIndex,
       'correctCount': correctCount,
-      'incorrectCount': answersGiven.length - correctCount,
+      'incorrectCount': wrongCount,
+      'livesUsed': livesUsed,
+      'livesRemaining': livesRemaining,
+      'maxLives': 3,
+      'questionsAttempted': answersGiven.length,
       'answersGiven': answersGiven,
     };
   }
 
-  Map<String, dynamic> toResultJson() {
+  Map<String, dynamic> toResultJson({int? bestTimeMs}) {
     final total = bundle.challenge.questions.length;
     final correctCount =
         answersGiven.where((a) => a['isCorrect'] == true).length;
+    final wrongCount = answersGiven.length - correctCount;
+    final livesUsed = wrongCount.clamp(0, 3);
     return {
       'dateKey': bundle.challenge.dateKey,
       'difficulty': bundle.challenge.difficulty.name,
+      'status': failed ? 'failed' : 'completed',
       'totalQuestions': total,
+      'questionsAttempted': answersGiven.length,
       'correctCount': correctCount,
-      'incorrectCount': total - correctCount,
+      'incorrectCount': wrongCount,
+      'livesUsed': livesUsed,
+      'maxLives': 3,
       'accuracyPercent': accuracyPercent,
       'completionTimeMs': completionTimeMs,
       'globalRank': null,

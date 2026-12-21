@@ -30,8 +30,17 @@ class MemoraService {
   @visibleForTesting
   Directory? testStorageDirOverride;
 
+  @visibleForTesting
+  DateTime Function()? testClock;
+
+  DateTime currentTime() =>
+      testClock?.call() ?? ConnectService.instance.currentTime();
+
+  DateTime _now() => currentTime();
+
   final Map<String, Map<String, dynamic>> _memCacheByUid = {};
   final Map<String, _LocalMemoraPreviewRecord> _previewRecordsByUid = {};
+  final Map<String, _LocalMemoraPreviewStats> _previewStatsByUid = {};
   bool _localPreviewActive = false;
 
   static bool canEnableLocalPreview({bool isRelease = kReleaseMode}) =>
@@ -79,10 +88,22 @@ class MemoraService {
   void resetForTesting() {
     _memCacheByUid.clear();
     _previewRecordsByUid.clear();
+    _previewStatsByUid.clear();
     _localPreviewActive = false;
     testTransport = null;
     testIdTokenProvider = null;
     testStorageDirOverride = null;
+    testClock = null;
+  }
+
+  @visibleForTesting
+  MemoraAttemptSnapshot? getPreviewAttemptForTesting(
+    String uid,
+    String dateKey,
+  ) {
+    final rec = _previewRecordsByUid['${uid}_$dateKey'];
+    if (rec == null) return null;
+    return MemoraAttemptSnapshot.fromJson(rec.toAttemptJson());
   }
 
   String _safeUidKey(String uid) {
@@ -288,26 +309,42 @@ class MemoraService {
     }
   }
 
-  String _resolvePreviewUid() {
+  String _resolvePreviewUid([String? fallbackUid]) {
     if (Firebase.apps.isNotEmpty) {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid != null && uid.isNotEmpty) return uid;
     }
+    if (fallbackUid != null && fallbackUid.trim().isNotEmpty) {
+      return fallbackUid.trim();
+    }
     return 'dev_preview_user';
+  }
+
+  _LocalMemoraPreviewStats _ensurePreviewStats(String uid, String displayName) {
+    final safeName = displayName.trim().isEmpty ? 'Player' : displayName.trim();
+    return _previewStatsByUid.putIfAbsent(
+      uid,
+      () => _LocalMemoraPreviewStats(
+        uid: uid,
+        spenteeId: '0000001',
+        displayName: safeName,
+      ),
+    );
   }
 
   _LocalMemoraPreviewRecord _ensurePreviewRecord(
     String uid,
-    String displayName,
-  ) {
-    final safeName = displayName.trim().isEmpty ? 'Player' : displayName.trim();
-    return _previewRecordsByUid.putIfAbsent(uid, () {
-      final dateKey = ConnectSchedule.activeDateKeyAt(DateTime.now().toUtc());
+    String displayName, {
+    required String dateKey,
+  }) {
+    final stats = _ensurePreviewStats(uid, displayName);
+    final key = '${uid}_$dateKey';
+    return _previewRecordsByUid.putIfAbsent(key, () {
       final bundle = MemoraPuzzleGenerator.generateForDateKey(dateKey: dateKey);
       return _LocalMemoraPreviewRecord(
         uid: uid,
-        spenteeId: '0000001',
-        displayName: safeName,
+        spenteeId: stats.spenteeId,
+        displayName: stats.displayName,
         bundle: bundle,
       );
     });
@@ -318,13 +355,28 @@ class MemoraService {
     Map<String, dynamic> body,
   ) async {
     assert(!kReleaseMode);
-    final uid = _resolvePreviewUid();
+    final uid = _resolvePreviewUid(body['uid']?.toString());
     final displayName = (body['displayName'] ?? 'Player').toString();
-    final rec = _ensurePreviewRecord(uid, displayName);
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final now = _now();
+    final nowMs = now.millisecondsSinceEpoch;
+    final activeDateKey = ConnectSchedule.activeDateKeyAt(now.toUtc());
+    final requestedKey = (body['dateKey'] ?? '').toString().trim();
+    final useRequestedDateKey = action == 'saveDraft' ||
+        action == 'submitAttempt' ||
+        action == 'getLeaderboards';
+    final targetDateKey = useRequestedDateKey && requestedKey.isNotEmpty
+        ? requestedKey
+        : activeDateKey;
+
+    final stats = _ensurePreviewStats(uid, displayName);
+    final rec = _ensurePreviewRecord(
+      uid,
+      displayName,
+      dateKey: targetDateKey,
+    );
     final dateKey = rec.bundle.challenge.dateKey;
     final nextPublishMs =
-        ConnectSchedule.nextPublishUtc(DateTime.now()).millisecondsSinceEpoch;
+        ConnectSchedule.nextPublishUtc(now).millisecondsSinceEpoch;
 
     switch (action) {
       case 'getDailyState':
@@ -337,17 +389,17 @@ class MemoraService {
               : null,
           'profile': {
             'uid': uid,
-            'spenteeId': rec.spenteeId,
-            'displayName': rec.displayName,
+            'spenteeId': stats.spenteeId,
+            'displayName': stats.displayName,
             'avatarInitial':
-                rec.displayName.isNotEmpty ? rec.displayName[0] : 'P',
+                stats.displayName.isNotEmpty ? stats.displayName[0] : 'P',
             'tutorialCompleted': tutDone,
-            'bestTimeMs': rec.bestTimeMs,
-            'completedCount': rec.completed ? 1 : 0,
-            'currentStreak': rec.completed ? 1 : 0,
+            'bestTimeMs': stats.bestTimeMs,
+            'completedCount': stats.completedCount,
+            'currentStreak': stats.currentStreak,
           },
           'attempt': rec.toAttemptJson(),
-          'result': rec.completed ? rec.toResultJson() : null,
+          'result': rec.completed ? rec.toResultJson(bestTimeMs: stats.bestTimeMs) : null,
           'serverNowMs': nowMs,
           'nextPublishAtMs': nextPublishMs,
           'isLocalPreview': true,
@@ -377,7 +429,7 @@ class MemoraService {
         };
 
       case 'saveDraft':
-        if (!rec.completed) {
+        if (!rec.completed && rec.startedAtMs > 0) {
           final rawPairs = (body['matchedPairs'] as List? ?? const []);
           rec.matchedPairs = rawPairs
               .whereType<List>()
@@ -415,14 +467,15 @@ class MemoraService {
           );
         }
 
-        final elapsed = (nowMs - rec.startedAtMs).clamp(1000, 86400000);
+        final rawElapsed = nowMs - rec.startedAtMs;
+        final elapsed = rawElapsed < 1000 ? 1000 : rawElapsed;
         rec.completed = true;
         rec.matchedPairs = pairs;
         rec.movesCount = movesCount;
         rec.completionTimeMs = elapsed;
-        rec.bestTimeMs = elapsed;
+        stats.recordCompletion(dateKey: dateKey, elapsedMs: elapsed);
         return {
-          'result': rec.toResultJson(),
+          'result': rec.toResultJson(bestTimeMs: stats.bestTimeMs),
           'serverNowMs': nowMs,
         };
 
@@ -501,6 +554,7 @@ class MemoraService {
   }) async {
     final data = await _callBackend('getDailyState', {
       'displayName': displayName,
+      if (Firebase.apps.isEmpty && isLocalPreviewActive) 'uid': uid,
     });
     final daily = MemoraDailyState.fromJson(data);
     final localTut = await loadLocalTutorialCompleted(uid);
@@ -545,6 +599,7 @@ class MemoraService {
   }) async {
     final data = await _callBackend('startAttempt', {
       'displayName': displayName,
+      if (Firebase.apps.isEmpty && isLocalPreviewActive) 'uid': uid,
     });
     final rawCards = (data['cards'] as List? ?? const []);
     final cards = rawCards
@@ -569,10 +624,14 @@ class MemoraService {
     required List<List<int>> matchedPairs,
     required int movesCount,
   }) async {
+    final fallbackUid =
+        _previewStatsByUid.length == 1 ? _previewStatsByUid.keys.first : null;
     await _callBackend('saveDraft', {
       'dateKey': dateKey,
       'matchedPairs': matchedPairs,
       'movesCount': movesCount,
+      if (Firebase.apps.isEmpty && isLocalPreviewActive && fallbackUid != null)
+        'uid': fallbackUid,
     });
   }
 
@@ -582,11 +641,15 @@ class MemoraService {
     required List<List<int>> matchedPairs,
     required int movesCount,
   }) async {
+    final fallbackUid =
+        _previewStatsByUid.length == 1 ? _previewStatsByUid.keys.first : null;
     final data = await _callBackend('submitAttempt', {
       'displayName': displayName,
       'dateKey': dateKey,
       'matchedPairs': matchedPairs,
       'movesCount': movesCount,
+      if (Firebase.apps.isEmpty && isLocalPreviewActive && fallbackUid != null)
+        'uid': fallbackUid,
     });
     final raw = Map<String, dynamic>.from(data['result'] as Map);
     if (isLocalPreviewActive) {
@@ -632,6 +695,38 @@ class _MemoraHttpResult {
   const _MemoraHttpResult(this.statusCode, this.payload);
 }
 
+class _LocalMemoraPreviewStats {
+  final String uid;
+  final String spenteeId;
+  final String displayName;
+  int? bestTimeMs;
+  int completedCount = 0;
+  int currentStreak = 0;
+  String? lastCompletedDateKey;
+
+  _LocalMemoraPreviewStats({
+    required this.uid,
+    required this.spenteeId,
+    required this.displayName,
+  });
+
+  void recordCompletion({required String dateKey, required int elapsedMs}) {
+    bestTimeMs = bestTimeMs == null || elapsedMs < bestTimeMs!
+        ? elapsedMs
+        : bestTimeMs;
+    completedCount++;
+    final parsed = ConnectSchedule.parseDateKey(dateKey);
+    final prevKey = parsed == null
+        ? null
+        : ConnectSchedule.formatDateKeyFromIst(
+            parsed.subtract(const Duration(days: 1)),
+          );
+    currentStreak =
+        (prevKey != null && lastCompletedDateKey == prevKey) ? currentStreak + 1 : 1;
+    lastCompletedDateKey = dateKey;
+  }
+}
+
 class _LocalMemoraPreviewRecord {
   final String uid;
   final String spenteeId;
@@ -642,7 +737,6 @@ class _LocalMemoraPreviewRecord {
   List<List<int>> matchedPairs = [];
   bool completed = false;
   int completionTimeMs = 0;
-  int? bestTimeMs;
 
   _LocalMemoraPreviewRecord({
     required this.uid,
@@ -662,7 +756,7 @@ class _LocalMemoraPreviewRecord {
         'matchedPairs': matchedPairs,
       };
 
-  Map<String, dynamic> toResultJson() => {
+  Map<String, dynamic> toResultJson({int? bestTimeMs}) => {
         'dateKey': bundle.challenge.dateKey,
         'difficulty': bundle.challenge.difficulty.name,
         'gridLabel': bundle.challenge.gridLabel,

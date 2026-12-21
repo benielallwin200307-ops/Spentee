@@ -2,8 +2,12 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const gen = require('../connect_generator');
 const service = require('../connect_service');
+const numixService = require('../numix_service');
+const memoraService = require('../memora_service');
 const { createConnectHandler } = require('../connect_handler');
 
 /**
@@ -462,4 +466,149 @@ test('HTTP handler requires valid Firebase ID token and binds authenticated UID'
   );
   assert.equal(resOk.statusCode, 200);
   assert.equal(resOk.body.data.profile.uid, 'auth_uid_9');
+});
+
+test('Cloud Functions index.js exports Connect, Numix & Memora HTTP handlers and 12 PM IST schedulers without duplicates', async () => {
+  const indexSrc = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
+  const expectedExports = [
+    'spenteeConnect',
+    'publishDailyConnectPuzzle',
+    'spenteeNumix',
+    'publishDailyNumixChallenge',
+    'spenteeMemora',
+    'publishDailyMemoraChallenge',
+  ];
+  for (const name of expectedExports) {
+    const matches = indexSrc.match(new RegExp(`exports\\.${name}\\s*=`, 'g')) || [];
+    assert.equal(matches.length, 1, `Expected exactly 1 export for ${name}`);
+  }
+
+  const params = require('firebase-functions/params');
+  const indexPath = path.join(__dirname, '..', 'index.js');
+
+  const prevScope = process.env.SPENTEE_FUNCTIONS_SCOPE;
+  const clearModuleCache = () => {
+    for (const key of Object.keys(require.cache)) {
+      if (
+        key.endsWith(`${path.sep}functions${path.sep}index.js`) ||
+        key.endsWith(`${path.sep}functions${path.sep}games_functions.js`) ||
+        key.endsWith(`${path.sep}functions${path.sep}ai_auth_functions.js`)
+      ) {
+        delete require.cache[key];
+      }
+    }
+  };
+
+  try {
+    // 1. Scoped game-only deploy skips AI/Auth secrets & params completely
+    process.env.SPENTEE_FUNCTIONS_SCOPE = 'games';
+    params.clearParams();
+    clearModuleCache();
+    const gameExports = require(indexPath);
+    assert.deepEqual(Object.keys(gameExports).sort(), expectedExports.slice().sort());
+    assert.equal(params.declaredParams.length, 0);
+
+    // 2. Default deploy preserves AI + Auth Email + Secrets + all 6 game functions
+    delete process.env.SPENTEE_FUNCTIONS_SCOPE;
+    params.clearParams();
+    clearModuleCache();
+    const fullExports = require(indexPath);
+    assert.deepEqual(
+      Object.keys(fullExports).sort(),
+      [...expectedExports, 'spenteeAiChat', 'spenteeAuthEmail'].sort()
+    );
+    const paramNames = params.declaredParams.map((p) => p.name);
+    assert.ok(paramNames.includes('GEMINI_API_KEY'));
+    assert.ok(paramNames.includes('AUTH_EMAIL_API_KEY'));
+  } finally {
+    if (prevScope === undefined) delete process.env.SPENTEE_FUNCTIONS_SCOPE;
+    else process.env.SPENTEE_FUNCTIONS_SCOPE = prevScope;
+    params.clearParams();
+    clearModuleCache();
+  }
+});
+
+test('11:59 AM, 12:00 PM & 12:01 PM IST rollover activates new Connect, Numix & Memora puzzles while preserving unfinished attempts', async () => {
+  const db = createMemoryFirestore();
+  const at1159 = Date.UTC(2026, 11, 21, 6, 29, 0); // 11:59 AM IST (Dec 21 -> active key 2026-12-20)
+  const at1200 = Date.UTC(2026, 11, 21, 6, 30, 0); // 12:00 PM IST (Dec 21 -> active key 2026-12-21)
+  const at1201 = Date.UTC(2026, 11, 21, 6, 31, 0); // 12:01 PM IST (Dec 21 -> active key 2026-12-21)
+
+  assert.equal(gen.getActiveDateKeyAt(at1159), '2026-12-20');
+  assert.equal(gen.getActiveDateKeyAt(at1200), '2026-12-21');
+  assert.equal(gen.getActiveDateKeyAt(at1201), '2026-12-21');
+
+  // 11:59 AM IST: user starts unfinished Connect, Numix & Memora attempts on 2026-12-20
+  const c1159 = await service.getDailyState({ db, uid: 'u_roll', displayName: 'Roll', nowMs: at1159 });
+  const n1159 = await numixService.getDailyState({ db, uid: 'u_roll', displayName: 'Roll', nowMs: at1159 });
+  const m1159 = await memoraService.getDailyState({ db, uid: 'u_roll', displayName: 'Roll', nowMs: at1159 });
+  assert.equal(c1159.puzzle.dateKey, '2026-12-20');
+  assert.equal(n1159.challenge.dateKey, '2026-12-20');
+  assert.equal(m1159.challenge.dateKey, '2026-12-20');
+  assert.equal(c1159.nextPublishAtMs, at1200);
+  assert.equal(n1159.nextPublishAtMs, at1200);
+  assert.equal(m1159.nextPublishAtMs, at1200);
+
+  await service.startAttempt({ db, uid: 'u_roll', displayName: 'Roll', nowMs: at1159 });
+  await service.saveDraft({
+    db,
+    uid: 'u_roll',
+    dateKey: '2026-12-20',
+    paths: { '1': [{ r: 0, c: 0 }, { r: 0, c: 1 }] },
+    nowMs: at1159 + 10_000,
+  });
+
+  await numixService.startAttempt({ db, uid: 'u_roll', displayName: 'Roll', nowMs: at1159 });
+  const nPriv20 = (await db.collection('numix_challenges_private').doc('2026-12-20').get()).data();
+  await numixService.submitAnswer({
+    db,
+    uid: 'u_roll',
+    displayName: 'Roll',
+    questionId: nPriv20.questions[0].id,
+    chosenOption: nPriv20.answers[nPriv20.questions[0].id],
+    dateKey: '2026-12-20',
+    nowMs: at1159 + 12_000,
+  });
+
+  const mStart20 = await memoraService.startAttempt({ db, uid: 'u_roll', displayName: 'Roll', nowMs: at1159 });
+  await memoraService.saveDraft({
+    db,
+    uid: 'u_roll',
+    dateKey: '2026-12-20',
+    matchedPairs: [[0, mStart20.cards.findIndex((c, idx) => idx > 0 && c.symbolId === mStart20.cards[0].symbolId)]],
+    movesCount: 1,
+    nowMs: at1159 + 15_000,
+  });
+
+  // 12:00 PM IST: new daily challenges publish and activate for 2026-12-21
+  const c1200 = await service.getDailyState({ db, uid: 'u_roll', displayName: 'Roll', nowMs: at1200 });
+  const n1200 = await numixService.getDailyState({ db, uid: 'u_roll', displayName: 'Roll', nowMs: at1200 });
+  const m1200 = await memoraService.getDailyState({ db, uid: 'u_roll', displayName: 'Roll', nowMs: at1200 });
+
+  assert.equal(c1200.puzzle.dateKey, '2026-12-21');
+  assert.equal(n1200.challenge.dateKey, '2026-12-21');
+  assert.equal(m1200.challenge.dateKey, '2026-12-21');
+  assert.notEqual(c1200.puzzle.signatureHash, c1159.puzzle.signatureHash);
+  assert.notEqual(n1200.challenge.signatureHash, n1159.challenge.signatureHash);
+  assert.notEqual(m1200.challenge.signatureHash, m1159.challenge.signatureHash);
+  assert.equal(c1200.attempt.status, 'not_started');
+  assert.equal(n1200.attempt.status, 'not_started');
+  assert.equal(m1200.attempt.status, 'not_started');
+
+  // 12:01 PM IST: stays consistently on 2026-12-21 with nextPublishAtMs pointing to tomorrow noon IST
+  const c1201 = await service.getDailyState({ db, uid: 'u_roll', displayName: 'Roll', nowMs: at1201 });
+  assert.equal(c1201.puzzle.dateKey, '2026-12-21');
+  assert.equal(c1201.puzzle.signatureHash, c1200.puzzle.signatureHash);
+  assert.equal(c1201.nextPublishAtMs, Date.UTC(2026, 11, 22, 6, 30, 0));
+
+  // Verify unfinished 2026-12-20 attempts remain preserved untouched under their original dateKey
+  const cAttempt20 = (await db.collection('game_attempts').doc('u_roll_2026-12-20').get()).data();
+  const nAttempt20 = (await db.collection('numix_attempts').doc('u_roll_2026-12-20').get()).data();
+  const mAttempt20 = (await db.collection('memora_attempts').doc('u_roll_2026-12-20').get()).data();
+  assert.equal(cAttempt20.status, 'in_progress');
+  assert.equal(cAttempt20.draftPaths['1'].length, 2);
+  assert.equal(nAttempt20.status, 'in_progress');
+  assert.equal(nAttempt20.currentIndex, 1);
+  assert.equal(mAttempt20.status, 'in_progress');
+  assert.equal(mAttempt20.matchedPairs.length, 1);
 });

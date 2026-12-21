@@ -63,7 +63,7 @@ class _MemoraPlayScreenState extends State<MemoraPlayScreen> {
       );
     }
 
-    final localNow = DateTime.now().millisecondsSinceEpoch;
+    final localNow = MemoraService.instance.currentTime().millisecondsSinceEpoch;
     _clockOffsetMs = widget.dailyState.serverNowMs - localNow;
     _startedAtMs = widget.attempt.startedAtMs > 0
         ? widget.attempt.startedAtMs
@@ -77,7 +77,9 @@ class _MemoraPlayScreenState extends State<MemoraPlayScreen> {
   }
 
   int _computeElapsedMs() {
-    final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
+    final serverNow =
+        MemoraService.instance.currentTime().millisecondsSinceEpoch +
+            _clockOffsetMs;
     return math.max(0, serverNow - _startedAtMs);
   }
 

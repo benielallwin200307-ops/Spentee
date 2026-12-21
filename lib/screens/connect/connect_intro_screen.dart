@@ -35,7 +35,12 @@ class _ConnectIntroScreenState extends State<ConnectIntroScreen> {
   @override
   void initState() {
     super.initState();
-    _state = widget.initialDailyState;
+    final activeKey = ConnectSchedule.activeDateKeyAt(
+      ConnectService.instance.currentTime().toUtc(),
+    );
+    final initial = widget.initialDailyState;
+    _state =
+        (initial != null && initial.puzzle.dateKey == activeKey) ? initial : null;
     _refreshState(silent: _state != null);
   }
 

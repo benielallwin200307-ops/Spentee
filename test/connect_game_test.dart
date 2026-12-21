@@ -1009,5 +1009,72 @@ void main() {
         expect(find.byKey(const ValueKey('games_connection_error_banner')), findsNothing);
       },
     );
+
+    testWidgets(
+      'Connect count-up timer formats MM:SS and HH:MM:SS, has no timeout, and records final time only after completion',
+      (tester) async {
+        expect(ConnectSchedule.formatDurationClock(0), '00:00');
+        expect(ConnectSchedule.formatDurationClock(165000), '02:45');
+        expect(ConnectSchedule.formatDurationClock(3665000), '01:01:05');
+
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          ConnectService.instance.resetLocalPreviewForTesting();
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        DateTime fakeNow = DateTime.utc(2026, 12, 21, 6, 30, 0);
+        ConnectService.instance.testClock = () => fakeNow;
+        ConnectService.instance.testIdTokenProvider =
+            ({bool forceRefresh = false}) async => 'valid_tok';
+        await ConnectService.instance.enableLocalPreviewMode(uid: 'u_timer_c');
+
+        final attempt = await ConnectService.instance.startAttempt(
+          uid: 'u_timer_c',
+          displayName: 'TimerUser',
+        );
+        final daily = await ConnectService.instance.getDailyState(
+          uid: 'u_timer_c',
+          displayName: 'TimerUser',
+        );
+
+        // Before completion, no final result or completion time is recorded
+        expect(attempt.isInProgress, isTrue);
+        expect(attempt.completionTimeMs, 0);
+        expect(daily.result, isNull);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ConnectPlayScreen(
+              uid: 'u_timer_c',
+              displayName: 'TimerUser',
+              dailyState: daily,
+              attempt: attempt,
+            ),
+          ),
+        );
+        await pumpShort(tester, steps: 2);
+        expect(find.text('00:00'), findsOneWidget);
+
+        // Count up past 1 hour: timer does not time out and preserves startedAtMs
+        fakeNow = fakeNow.add(const Duration(seconds: 3));
+        await tester.pump(const Duration(seconds: 3));
+        expect(find.text('00:03'), findsOneWidget);
+
+        fakeNow = fakeNow.add(const Duration(minutes: 62, seconds: 2));
+        final bundle = ConnectPuzzleGenerator.generateForDateKey(
+          dateKey: daily.puzzle.dateKey,
+        );
+        final result = await ConnectService.instance.submitAttempt(
+          uid: 'u_timer_c',
+          displayName: 'TimerUser',
+          dateKey: daily.puzzle.dateKey,
+          paths: bundle.solution,
+        );
+        expect(result.completionTimeMs, const Duration(minutes: 62, seconds: 5).inMilliseconds);
+      },
+    );
   });
 }

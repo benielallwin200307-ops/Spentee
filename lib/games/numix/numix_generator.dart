@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math';
 import '../connect/connect_models.dart';
 import 'numix_models.dart';
@@ -39,6 +40,15 @@ class NumixPuzzleGenerator {
     );
   }
 
+  static int _stableSeedForDate(String input) {
+    int hash = 0x811c9dc5;
+    for (final byte in utf8.encode(input)) {
+      hash ^= byte;
+      hash = (hash * 0x01000193) & 0x7FFFFFFF;
+    }
+    return hash;
+  }
+
   static GeneratedNumixBundle generateForDateKey({
     required String dateKey,
     ConnectDifficulty? difficultyOverride,
@@ -47,7 +57,8 @@ class NumixPuzzleGenerator {
   }) {
     final difficulty =
         difficultyOverride ?? ConnectSchedule.difficultyForDateKey(dateKey);
-    final rng = Random(seed ?? dateKey.hashCode ^ difficulty.index);
+    final rng =
+        Random(seed ?? _stableSeedForDate('numix|$dateKey|${difficulty.name}'));
     final questions = <NumixQuestion>[];
     final answers = <String, int>{};
 
@@ -71,7 +82,8 @@ class NumixPuzzleGenerator {
       dateKey: dateKey,
       difficulty: difficulty,
       questionCount: questions.length,
-      timeLimitSec: timeLimitForDifficulty(difficulty),
+      timeLimitSec: 0,
+      maxLives: 3,
       questions: questions,
       signatureHash: 'local-numix-$dateKey-${difficulty.name}',
       opensAtMs: opensMs,

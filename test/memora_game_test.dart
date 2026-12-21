@@ -719,4 +719,75 @@ void main() {
       expect(find.byKey(const ValueKey('memora_start_button')), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'Memora count-up timer has no timeout, persists startedAtMs on resume, and records final time only after completion',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      DateTime fakeNow = DateTime.utc(2026, 12, 21, 6, 30, 0);
+      MemoraService.instance.testClock = () => fakeNow;
+      MemoraService.instance.testIdTokenProvider =
+          ({bool forceRefresh = false}) async => 'tok';
+      await MemoraService.instance.enableLocalPreviewMode(uid: 'u_mem_timer');
+
+      final startRes = await MemoraService.instance.startAttempt(
+        uid: 'u_mem_timer',
+        displayName: 'TimerUser',
+      );
+      final beforeFinish = await MemoraService.instance.getDailyState(
+        uid: 'u_mem_timer',
+        displayName: 'TimerUser',
+      );
+
+      // Final time must not be recorded before all pairs are matched
+      expect(beforeFinish.attempt.isInProgress, isTrue);
+      expect(beforeFinish.attempt.completionTimeMs, 0);
+      expect(beforeFinish.result, isNull);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MemoraPlayScreen(
+            uid: 'u_mem_timer',
+            displayName: 'TimerUser',
+            dailyState: beforeFinish,
+            cards: startRes.cards,
+            attempt: startRes.attempt,
+          ),
+        ),
+      );
+      await _pumpShort(tester, steps: 2);
+      expect(find.text('00:00'), findsOneWidget);
+
+      fakeNow = fakeNow.add(const Duration(seconds: 4));
+      await tester.pump(const Duration(seconds: 4));
+      expect(find.text('00:04'), findsOneWidget);
+
+      // Leaving and resuming after 10 minutes preserves original startedAtMs
+      fakeNow = fakeNow.add(const Duration(minutes: 9, seconds: 56));
+      final resumedRes = await MemoraService.instance.startAttempt(
+        uid: 'u_mem_timer',
+        displayName: 'TimerUser',
+      );
+      expect(resumedRes.attempt.resumed, isTrue);
+      expect(resumedRes.attempt.startedAtMs, startRes.attempt.startedAtMs);
+
+      final bySymbol = <int, List<int>>{};
+      for (final c in resumedRes.cards) {
+        bySymbol.putIfAbsent(c.symbolId, () => []).add(c.index);
+      }
+      final result = await MemoraService.instance.submitAttempt(
+        displayName: 'TimerUser',
+        dateKey: beforeFinish.challenge.dateKey,
+        matchedPairs: bySymbol.values.map((l) => [l[0], l[1]]).toList(),
+        movesCount: bySymbol.length,
+      );
+      expect(result.completionTimeMs, const Duration(minutes: 10).inMilliseconds);
+    },
+  );
 }

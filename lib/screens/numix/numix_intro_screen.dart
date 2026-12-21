@@ -37,7 +37,13 @@ class _NumixIntroScreenState extends State<NumixIntroScreen> {
   @override
   void initState() {
     super.initState();
-    _state = widget.initialDailyState;
+    final activeKey = ConnectSchedule.activeDateKeyAt(
+      NumixService.instance.currentTime().toUtc(),
+    );
+    final initial = widget.initialDailyState;
+    _state = (initial != null && initial.challenge.dateKey == activeKey)
+        ? initial
+        : null;
     _refreshState(silent: _state != null);
   }
 
@@ -422,13 +428,13 @@ class _NumixIntroScreenState extends State<NumixIntroScreen> {
                   child: Column(
                     children: [
                       const Icon(
-                        Icons.timer_outlined,
-                        color: Color(0xFF38BDF8),
+                        Icons.favorite_rounded,
+                        color: AppTheme.accentPink,
                         size: 28,
                       ),
                       const SizedBox(height: 10),
                       const Text(
-                        'Time Limit',
+                        'Lives',
                         style: TextStyle(
                           color: AppTheme.textGrey,
                           fontSize: 13,
@@ -436,7 +442,7 @@ class _NumixIntroScreenState extends State<NumixIntroScreen> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '${challenge.timeLimitSec} sec',
+                        '${challenge.maxLives} Lives',
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 20,
@@ -503,7 +509,7 @@ class _NumixIntroScreenState extends State<NumixIntroScreen> {
           Text(
             isCompleted
                 ? 'Official daily attempt completed. New Numix challenge unlocks at 12:00 PM IST.'
-                : 'Countdown starts when you begin. Your progress is saved if you exit early.',
+                : 'Timer starts at 00:00 with 3 lives. Your progress saves automatically if you exit early.',
             textAlign: TextAlign.center,
             style: const TextStyle(
               color: AppTheme.textGrey,

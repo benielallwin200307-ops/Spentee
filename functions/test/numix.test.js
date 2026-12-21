@@ -209,20 +209,64 @@ test('Numix enforces one attempt/day, resumes unfinished questions, validates an
     (err) => err.code === 'already_completed'
   );
 
-  // Player B speed-guesses all 6 wrong in 5s -> 0% accuracy -> MUST rank below Player A!
+  // Player B gets 3 wrong answers in 5s -> fails on 3rd life -> MUST still be recorded & rank below Player A!
   await numixService.startAttempt({ db, uid: 'ub', displayName: 'Guesser', nowMs: noonUtc + 40_000 });
-  for (let i = 0; i < questions.length; i += 1) {
-    const w = questions[i].options.find((o) => o !== answers[questions[i].id]);
-    await numixService.submitAnswer({
-      db,
-      uid: 'ub',
-      displayName: 'Guesser',
-      questionId: questions[i].id,
-      chosenOption: w,
-      dateKey: '2026-12-21',
-      nowMs: noonUtc + 45_000,
-    });
-  }
+  const rB1 = await numixService.submitAnswer({
+    db,
+    uid: 'ub',
+    displayName: 'Guesser',
+    questionId: questions[0].id,
+    chosenOption: questions[0].options.find((o) => o !== answers[questions[0].id]),
+    dateKey: '2026-12-21',
+    nowMs: noonUtc + 41_000,
+  });
+  assert.equal(rB1.completed, false);
+  assert.equal(rB1.attempt.livesRemaining, 2);
+  assert.equal(rB1.attempt.livesUsed, 1);
+
+  const rB2 = await numixService.submitAnswer({
+    db,
+    uid: 'ub',
+    displayName: 'Guesser',
+    questionId: questions[1].id,
+    chosenOption: questions[1].options.find((o) => o !== answers[questions[1].id]),
+    dateKey: '2026-12-21',
+    nowMs: noonUtc + 43_000,
+  });
+  assert.equal(rB2.completed, false);
+  assert.equal(rB2.attempt.livesRemaining, 1);
+  assert.equal(rB2.attempt.livesUsed, 2);
+
+  const rB3 = await numixService.submitAnswer({
+    db,
+    uid: 'ub',
+    displayName: 'Guesser',
+    questionId: questions[2].id,
+    chosenOption: questions[2].options.find((o) => o !== answers[questions[2].id]),
+    dateKey: '2026-12-21',
+    nowMs: noonUtc + 45_000,
+  });
+  assert.equal(rB3.completed, true);
+  assert.equal(rB3.result.status, 'failed');
+  assert.equal(rB3.result.correctCount, 0);
+  assert.equal(rB3.result.incorrectCount, 3);
+  assert.equal(rB3.result.livesUsed, 3);
+  assert.equal(rB3.result.questionsAttempted, 3);
+
+  // Attempting Q4 after 3 lives are consumed MUST be rejected
+  await assert.rejects(
+    () =>
+      numixService.submitAnswer({
+        db,
+        uid: 'ub',
+        displayName: 'Guesser',
+        questionId: questions[3].id,
+        chosenOption: answers[questions[3].id],
+        dateKey: '2026-12-21',
+        nowMs: noonUtc + 46_000,
+      }),
+    (err) => err.code === 'already_completed'
+  );
 
   // Friend check + leaderboard check (independent of Connect!)
   const profA = await connectService.ensureUserProfile({ db, uid: 'ua', displayName: 'Asha' });
@@ -332,7 +376,7 @@ test('Numix ranks primarily by correctCount DESC, then completionTimeMs ASC, the
   };
   await callHandler({ action: 'startAttempt', displayName: 'Spoofer' });
   let spoofRes;
-  for (let i = 0; i < qs.length; i += 1) {
+  for (let i = 0; i < 3; i += 1) {
     const wrong = qs[i].options.find((o) => o !== ans[qs[i].id]);
     spoofRes = await callHandler({
       action: 'submitAnswer',
@@ -341,9 +385,29 @@ test('Numix ranks primarily by correctCount DESC, then completionTimeMs ASC, the
       chosenOption: wrong,
       correctCount: 99,
       completionTimeMs: 1,
+      livesRemaining: 99,
     });
+    assert.equal(spoofRes.statusCode, 200);
   }
+  assert.equal(spoofRes.body.data.completed, true);
   assert.equal(spoofRes.body.data.result.correctCount, 0);
+  assert.equal(spoofRes.body.data.result.livesUsed, 3);
+  assert.equal(spoofRes.body.data.result.status, 'failed');
+
+  // Trying to bypass 3-life limit via timedOut or 4th answer is rejected
+  const bypassTimeout = await callHandler({
+    action: 'submitAnswer',
+    dateKey: '2026-12-21',
+    timedOut: true,
+  });
+  assert.equal(bypassTimeout.statusCode, 400);
+  const bypass4th = await callHandler({
+    action: 'submitAnswer',
+    dateKey: '2026-12-21',
+    questionId: qs[3].id,
+    chosenOption: ans[qs[3].id],
+  });
+  assert.equal(bypass4th.statusCode, 409);
 
   // Add pb & pd as friends of pc so Friends leaderboard shows [pb(#3), pc(#4), pd(#5)]
   await db.collection('game_friends').doc('pc').collection('list').doc('pb').set({ friendUid: 'pb' });
@@ -424,4 +488,133 @@ test('Numix HTTP handler enforces Bearer token and binds UID', async () => {
   );
   assert.equal(r200.statusCode, 200);
   assert.equal(r200.body.data.profile.uid, 'u_numix');
+});
+
+test('Numix enforces 3 shared lives, blocks question replay, has no timeout, and preserves count-up timer & lives on resume', async () => {
+  const db = createMemoryFirestore();
+  const noonUtc = Date.UTC(2026, 11, 21, 6, 30, 0);
+  await numixService.publishDailyNumixAtNoonIst({ db, nowMs: noonUtc, targetDays: 3 });
+
+  const priv = (await db.collection('numix_challenges_private').doc('2026-12-21').get()).data();
+  const qs = priv.questions;
+  const ans = priv.answers;
+
+  const start = await numixService.startAttempt({
+    db,
+    uid: 'u_lives',
+    displayName: 'Nila',
+    nowMs: noonUtc + 1000,
+  });
+  assert.equal(start.attempt.livesRemaining, 3);
+  assert.equal(start.attempt.livesUsed, 0);
+
+  // Q1 correct -> 3 lives still remain (correct answers never consume lives)
+  const r1 = await numixService.submitAnswer({
+    db,
+    uid: 'u_lives',
+    displayName: 'Nila',
+    questionId: qs[0].id,
+    chosenOption: ans[qs[0].id],
+    dateKey: '2026-12-21',
+    nowMs: noonUtc + 5000,
+  });
+  assert.equal(r1.completed, false);
+  assert.equal(r1.attempt.livesRemaining, 3);
+
+  // Q2 incorrect -> reveals correct answer and leaves 2 lives
+  const r2 = await numixService.submitAnswer({
+    db,
+    uid: 'u_lives',
+    displayName: 'Nila',
+    questionId: qs[1].id,
+    chosenOption: qs[1].options.find((o) => o !== ans[qs[1].id]),
+    dateKey: '2026-12-21',
+    nowMs: noonUtc + 10_000,
+  });
+  assert.equal(r2.completed, false);
+  assert.equal(r2.answerFeedback.isCorrect, false);
+  assert.equal(r2.answerFeedback.correctAnswer, ans[qs[1].id]);
+  assert.equal(r2.attempt.livesRemaining, 2);
+
+  // Cannot re-answer Q2 once marked incorrect
+  await assert.rejects(
+    () =>
+      numixService.submitAnswer({
+        db,
+        uid: 'u_lives',
+        displayName: 'Nila',
+        questionId: qs[1].id,
+        chosenOption: ans[qs[1].id],
+        dateKey: '2026-12-21',
+        nowMs: noonUtc + 12_000,
+      }),
+    (err) => err.code === 'duplicate_question_answer'
+  );
+
+  // Simulate user leaving and resuming after 15 minutes (no timeout!) -> preserves startedAtMs & 2 lives
+  const resumed = await numixService.startAttempt({
+    db,
+    uid: 'u_lives',
+    displayName: 'Nila',
+    nowMs: noonUtc + 901_000,
+  });
+  assert.equal(resumed.attempt.resumed, true);
+  assert.equal(resumed.attempt.startedAtMs, noonUtc + 1000);
+  assert.equal(resumed.attempt.livesRemaining, 2);
+  assert.equal(resumed.attempt.currentIndex, 2);
+
+  // Q3 correct (2 lives), Q4 wrong (1 life), Q5 wrong (0 lives -> fails after 3rd wrong!)
+  await numixService.submitAnswer({
+    db,
+    uid: 'u_lives',
+    displayName: 'Nila',
+    questionId: qs[2].id,
+    chosenOption: ans[qs[2].id],
+    dateKey: '2026-12-21',
+    nowMs: noonUtc + 905_000,
+  });
+  const r4 = await numixService.submitAnswer({
+    db,
+    uid: 'u_lives',
+    displayName: 'Nila',
+    questionId: qs[3].id,
+    chosenOption: qs[3].options.find((o) => o !== ans[qs[3].id]),
+    dateKey: '2026-12-21',
+    nowMs: noonUtc + 910_000,
+  });
+  assert.equal(r4.attempt.livesRemaining, 1);
+
+  // Finish after 20 minutes total elapsed (uncapped!) -> failed attempt with 2/6 correct & 3 lives used
+  const r5 = await numixService.submitAnswer({
+    db,
+    uid: 'u_lives',
+    displayName: 'Nila',
+    questionId: qs[4].id,
+    chosenOption: qs[4].options.find((o) => o !== ans[qs[4].id]),
+    dateKey: '2026-12-21',
+    nowMs: noonUtc + 1_201_000,
+  });
+  assert.equal(r5.completed, true);
+  assert.equal(r5.result.status, 'failed');
+  assert.equal(r5.result.correctCount, 2);
+  assert.equal(r5.result.incorrectCount, 3);
+  assert.equal(r5.result.livesUsed, 3);
+  assert.equal(r5.result.questionsAttempted, 5);
+  assert.equal(r5.result.completionTimeMs, 1_200_000);
+
+  // Failed attempt appears in leaderboard and cannot replay today
+  const board = await numixService.getLeaderboards({
+    db,
+    uid: 'u_lives',
+    dateKey: '2026-12-21',
+  });
+  assert.equal(board.totalPlayers, 1);
+  assert.equal(board.globalEntries[0].correctCount, 2);
+  assert.equal(board.globalEntries[0].livesUsed, 3);
+  assert.equal(board.globalEntries[0].challengeStatus, 'failed');
+
+  await assert.rejects(
+    () => numixService.startAttempt({ db, uid: 'u_lives', displayName: 'Nila', nowMs: noonUtc + 1_210_000 }),
+    (err) => err.code === 'already_completed'
+  );
 });

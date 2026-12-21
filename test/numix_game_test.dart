@@ -74,6 +74,10 @@ class _FakeNumixBackend {
         'currentIndex': 0,
         'correctCount': 0,
         'incorrectCount': 0,
+        'livesRemaining': 3,
+        'livesUsed': 0,
+        'maxLives': 3,
+        'questionsAttempted': 0,
         'answersGiven': <Map<String, dynamic>>[],
       },
     );
@@ -82,7 +86,9 @@ class _FakeNumixBackend {
       case 'getDailyState':
         final total = bundle.challenge.questionCount;
         final correct = att['correctCount'] as int;
-        final completed = att['status'] == 'completed';
+        final incorrect = att['incorrectCount'] as int;
+        final livesUsed = att['livesUsed'] as int;
+        final completed = att['status'] == 'completed' || att['status'] == 'failed';
         return {
           'challenge': bundle.challenge.toJson(),
           'profile': {
@@ -91,18 +97,22 @@ class _FakeNumixBackend {
             'displayName': body['displayName'] ?? 'Alex',
             'avatarInitial': 'A',
             'tutorialCompleted': tutorialDone[uid] == true,
-            'bestTimeMs': completed ? att['completionTimeMs'] : null,
-            'completedCount': completed ? 1 : 0,
-            'currentStreak': completed ? 1 : 0,
+            'bestTimeMs': att['status'] == 'completed' ? att['completionTimeMs'] : null,
+            'completedCount': att['status'] == 'completed' ? 1 : 0,
+            'currentStreak': att['status'] == 'completed' ? 1 : 0,
           },
           'attempt': att,
           'result': completed
               ? {
                   'dateKey': dateKey,
                   'difficulty': bundle.challenge.difficulty.name,
+                  'status': att['status'],
                   'totalQuestions': total,
+                  'questionsAttempted': att['questionsAttempted'],
                   'correctCount': correct,
-                  'incorrectCount': total - correct,
+                  'incorrectCount': incorrect,
+                  'livesUsed': livesUsed,
+                  'maxLives': 3,
                   'accuracyPercent': ((correct / total) * 100).round(),
                   'completionTimeMs': att['completionTimeMs'],
                   'globalRank': 1,
@@ -140,38 +150,39 @@ class _FakeNumixBackend {
         };
 
       case 'submitAnswer':
-        if (att['status'] == 'completed') {
+        if (att['status'] == 'completed' || att['status'] == 'failed') {
           throw const ConnectApiException(
             code: 'already_completed',
             message: 'One attempt only.',
             statusCode: 409,
           );
         }
-        final timedOut = body['timedOut'] == true;
         final qs = bundle.challenge.questions;
         final given = att['answersGiven'] as List<Map<String, dynamic>>;
-        Map<String, dynamic>? fb;
-        if (!timedOut) {
-          final idx = att['currentIndex'] as int;
-          final q = qs[idx];
-          final correct = bundle.answers[q.id]!;
-          final chosen = (body['chosenOption'] as num).toInt();
-          final isCorrect = chosen == correct;
-          fb = {
-            'questionId': q.id,
-            'chosenOption': chosen,
-            'correctAnswer': correct,
-            'isCorrect': isCorrect,
-          };
-          given.add(fb);
-          att['currentIndex'] = idx + 1;
-        } else {
-          att['currentIndex'] = qs.length;
-        }
+        final idx = att['currentIndex'] as int;
+        final q = qs[idx];
+        final correct = bundle.answers[q.id]!;
+        final chosen = (body['chosenOption'] as num).toInt();
+        final isCorrect = chosen == correct;
+        final fb = {
+          'questionId': q.id,
+          'chosenOption': chosen,
+          'correctAnswer': correct,
+          'isCorrect': isCorrect,
+        };
+        given.add(fb);
+        att['currentIndex'] = idx + 1;
         final correctCount = given.where((a) => a['isCorrect'] == true).length;
+        final wrongCount = given.length - correctCount;
+        final livesUsed = wrongCount.clamp(0, 3);
+        final livesRemaining = (3 - livesUsed).clamp(0, 3);
         att['correctCount'] = correctCount;
-        att['incorrectCount'] = given.length - correctCount;
-        final done = timedOut || given.length >= qs.length;
+        att['incorrectCount'] = wrongCount;
+        att['livesUsed'] = livesUsed;
+        att['livesRemaining'] = livesRemaining;
+        att['questionsAttempted'] = given.length;
+        final hasFailed = livesRemaining <= 0;
+        final done = hasFailed || given.length >= qs.length;
         if (!done) {
           return {
             'completed': false,
@@ -180,7 +191,8 @@ class _FakeNumixBackend {
             'serverNowMs': baseNowMs + 10000,
           };
         }
-        att['status'] = 'completed';
+        final finalStatus = hasFailed ? 'failed' : 'completed';
+        att['status'] = finalStatus;
         att['completionTimeMs'] = 32000;
         final total = qs.length;
         return {
@@ -189,22 +201,27 @@ class _FakeNumixBackend {
           'result': {
             'dateKey': dateKey,
             'difficulty': bundle.challenge.difficulty.name,
+            'status': finalStatus,
             'totalQuestions': total,
+            'questionsAttempted': given.length,
             'correctCount': correctCount,
-            'incorrectCount': total - correctCount,
+            'incorrectCount': wrongCount,
+            'livesUsed': livesUsed,
+            'maxLives': 3,
             'accuracyPercent': ((correctCount / total) * 100).round(),
             'completionTimeMs': 32000,
             'globalRank': 1,
             'totalPlayers': 1,
             'friendsRank': 1,
             'friendsTotal': 1,
-            'personalBestMs': 32000,
+            'personalBestMs': hasFailed ? null : 32000,
           },
           'serverNowMs': baseNowMs + 32000,
         };
 
       case 'getLeaderboards':
-        final completed = att['status'] == 'completed';
+        final completed =
+            att['status'] == 'completed' || att['status'] == 'failed';
         final entries = completed
             ? [
                 {
@@ -439,12 +456,13 @@ void main() {
           await pumpShort(tester, steps: 6);
         }
 
-        // Lands on NumixResultScreen with 5/6 correct, 83% accuracy
+        // Lands on NumixResultScreen with Completed status, 5/6 correct, 1 wrong, 1 / 3 lives used
         expect(find.byType(NumixResultScreen), findsOneWidget);
         expect(find.text('Numix Challenge Complete!'), findsOneWidget);
-        expect(find.text('83%'), findsOneWidget);
-        expect(find.text('5'), findsWidgets);
-        expect(find.text('1'), findsWidgets);
+        expect(find.text('Completed'), findsOneWidget);
+        expect(find.text('5/6'), findsOneWidget);
+        expect(find.text('1 / 3'), findsOneWidget);
+        expect(find.text('00:32'), findsOneWidget);
 
         await tester.tap(find.byKey(const ValueKey('numix_view_leaderboard_btn')));
         await pumpShort(tester, steps: 10);
@@ -563,6 +581,109 @@ void main() {
         expect(find.text('Player A'), findsNothing);
         expect(find.text('#2'), findsOneWidget);
         expect(find.text('#4'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Numix count-up timer runs without timeout and 3 incorrect answers consume 3 lives then fail challenge',
+      (tester) async {
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        DateTime fakeNow = DateTime.utc(2026, 12, 21, 6, 30, 0);
+        NumixService.instance.testClock = () => fakeNow;
+        NumixService.instance.testIdTokenProvider =
+            ({bool forceRefresh = false}) async => 'tok';
+        await NumixService.instance.enableLocalPreviewMode(
+          uid: 'u_three_lives',
+        );
+
+        final startAtt = await NumixService.instance.startAttempt(
+          uid: 'u_three_lives',
+          displayName: 'Nila',
+        );
+        final dailyState = await NumixService.instance.getDailyState(
+          uid: 'u_three_lives',
+          displayName: 'Nila',
+        );
+        final qs = dailyState.challenge.questions;
+        final previewBundle = NumixPuzzleGenerator.generateForDateKey(
+          dateKey: dailyState.challenge.dateKey,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: NumixPlayScreen(
+              uid: 'u_three_lives',
+              displayName: 'Nila',
+              dailyState: dailyState,
+              attempt: startAtt,
+            ),
+          ),
+        );
+        await pumpShort(tester, steps: 4);
+
+        // Starts at 00:00 and 3/3 lives
+        expect(find.text('00:00'), findsOneWidget);
+        expect(find.text('3/3'), findsOneWidget);
+
+        // Advance timer by 2s -> counts upward to 00:02 (no countdown)
+        fakeNow = fakeNow.add(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 2));
+        expect(find.text('00:02'), findsOneWidget);
+
+        // Q1 correct -> 3/3 lives preserved
+        final ans1 = previewBundle.answers[qs[0].id]!;
+        await tester.tap(find.byKey(ValueKey('numix_option_$ans1')));
+        await pumpShort(tester, steps: 4);
+        expect(find.text('3/3'), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 600));
+        await pumpShort(tester, steps: 4);
+
+        // Q2 incorrect -> reveals answer and drops to 2/3 lives
+        final wrong2 = qs[1].options.firstWhere(
+          (o) => o != previewBundle.answers[qs[1].id]!,
+        );
+        await tester.tap(find.byKey(ValueKey('numix_option_$wrong2')));
+        await pumpShort(tester, steps: 4);
+        expect(
+          find.text('Incorrect • Answer was ${previewBundle.answers[qs[1].id]}'),
+          findsOneWidget,
+        );
+        expect(find.text('2/3'), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 600));
+        await pumpShort(tester, steps: 4);
+
+        // Q3 incorrect -> 1/3 lives remaining
+        final wrong3 = qs[2].options.firstWhere(
+          (o) => o != previewBundle.answers[qs[2].id]!,
+        );
+        await tester.tap(find.byKey(ValueKey('numix_option_$wrong3')));
+        await pumpShort(tester, steps: 4);
+        expect(find.text('1/3'), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 600));
+        await pumpShort(tester, steps: 4);
+
+        // Advance fake clock 43s (total 45s) -> 3rd incorrect answer on Q4 immediately ends challenge as Failed!
+        fakeNow = fakeNow.add(const Duration(seconds: 43));
+        final wrong4 = qs[3].options.firstWhere(
+          (o) => o != previewBundle.answers[qs[3].id]!,
+        );
+        await tester.tap(find.byKey(ValueKey('numix_option_$wrong4')));
+        await pumpShort(tester, steps: 4);
+        await tester.pump(const Duration(milliseconds: 600));
+        await pumpShort(tester, steps: 8);
+
+        expect(find.byType(NumixResultScreen), findsOneWidget);
+        expect(find.text('Failed'), findsOneWidget);
+        expect(find.text('1/6'), findsOneWidget);
+        expect(find.text('3'), findsWidgets);
+        expect(find.text('3 / 3'), findsOneWidget);
+        expect(find.text('00:45'), findsOneWidget);
       },
     );
   });

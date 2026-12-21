@@ -90,6 +90,15 @@ class ConnectPuzzleGenerator {
     return '${h1.toRadixString(16).padLeft(8, '0')}${h2.toRadixString(16).padLeft(8, '0')}';
   }
 
+  static int _stableSeedForDate(String input) {
+    int hash = 0x811c9dc5;
+    for (final byte in utf8.encode(input)) {
+      hash ^= byte;
+      hash = (hash * 0x01000193) & 0x7FFFFFFF;
+    }
+    return hash;
+  }
+
   /// Generates a validated puzzle calibrated to [difficulty] (or weekday schedule for [dateKey]).
   static GeneratedConnectBundle generateForDateKey({
     required String dateKey,
@@ -99,7 +108,7 @@ class ConnectPuzzleGenerator {
   }) {
     final difficulty =
         difficultyOverride ?? ConnectSchedule.difficultyForDateKey(dateKey);
-    final rng = Random(seed ?? dateKey.hashCode);
+    final rng = Random(seed ?? _stableSeedForDate('connect|$dateKey|${difficulty.name}'));
 
     for (int attempt = 0; attempt < 80; attempt++) {
       final candidate = _tryGenerateCandidate(

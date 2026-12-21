@@ -42,6 +42,7 @@ class NumixChallenge {
   final ConnectDifficulty difficulty;
   final int questionCount;
   final int timeLimitSec;
+  final int maxLives;
   final List<NumixQuestion> questions;
   final String signatureHash;
   final int opensAtMs;
@@ -51,7 +52,8 @@ class NumixChallenge {
     required this.dateKey,
     required this.difficulty,
     required this.questionCount,
-    required this.timeLimitSec,
+    this.timeLimitSec = 0,
+    this.maxLives = 3,
     required this.questions,
     this.signatureHash = '',
     this.opensAtMs = 0,
@@ -63,6 +65,7 @@ class NumixChallenge {
         'difficulty': difficulty.name,
         'questionCount': questionCount,
         'timeLimitSec': timeLimitSec,
+        'maxLives': maxLives,
         'questions': questions.map((q) => q.toJson()).toList(),
         'signatureHash': signatureHash,
         'opensAtMs': opensAtMs,
@@ -75,7 +78,8 @@ class NumixChallenge {
       dateKey: (json['dateKey'] ?? '').toString(),
       difficulty: ConnectDifficulty.fromString(json['difficulty']?.toString()),
       questionCount: (json['questionCount'] as num?)?.toInt() ?? qRaw.length,
-      timeLimitSec: (json['timeLimitSec'] as num?)?.toInt() ?? 90,
+      timeLimitSec: (json['timeLimitSec'] as num?)?.toInt() ?? 0,
+      maxLives: (json['maxLives'] as num?)?.toInt() ?? 3,
       questions: qRaw
           .map(
             (e) => NumixQuestion.fromJson(Map<String, dynamic>.from(e as Map)),
@@ -113,12 +117,16 @@ class NumixAnswerFeedback {
 
 class NumixAttemptSnapshot {
   final String dateKey;
-  final String status; // not_started | in_progress | completed
+  final String status; // not_started | in_progress | completed | failed
   final int startedAtMs;
   final int completionTimeMs;
   final int currentIndex;
   final int correctCount;
   final int incorrectCount;
+  final int livesRemaining;
+  final int livesUsed;
+  final int maxLives;
+  final int questionsAttempted;
   final List<NumixAnswerFeedback> answersGiven;
 
   const NumixAttemptSnapshot({
@@ -129,14 +137,32 @@ class NumixAttemptSnapshot {
     this.currentIndex = 0,
     this.correctCount = 0,
     this.incorrectCount = 0,
+    this.livesRemaining = 3,
+    this.livesUsed = 0,
+    this.maxLives = 3,
+    this.questionsAttempted = 0,
     this.answersGiven = const [],
   });
 
   bool get isInProgress => status == 'in_progress';
-  bool get isCompleted => status == 'completed';
+  bool get isFailed => status == 'failed';
+  bool get isCompleted => status == 'completed' || status == 'failed';
 
   factory NumixAttemptSnapshot.fromJson(Map<String, dynamic> json) {
     final rawAns = (json['answersGiven'] as List? ?? const []);
+    final parsedAnswers = rawAns
+        .map(
+          (e) => NumixAnswerFeedback.fromJson(
+            Map<String, dynamic>.from(e as Map),
+          ),
+        )
+        .toList();
+    final derivedWrong = parsedAnswers.where((a) => !a.isCorrect).length;
+    final maxLives = (json['maxLives'] as num?)?.toInt() ?? 3;
+    final livesUsed =
+        (json['livesUsed'] as num?)?.toInt() ?? derivedWrong.clamp(0, maxLives);
+    final livesRemaining = (json['livesRemaining'] as num?)?.toInt() ??
+        (maxLives - livesUsed).clamp(0, maxLives);
     return NumixAttemptSnapshot(
       dateKey: (json['dateKey'] ?? '').toString(),
       status: (json['status'] ?? 'not_started').toString(),
@@ -144,14 +170,13 @@ class NumixAttemptSnapshot {
       completionTimeMs: (json['completionTimeMs'] as num?)?.toInt() ?? 0,
       currentIndex: (json['currentIndex'] as num?)?.toInt() ?? 0,
       correctCount: (json['correctCount'] as num?)?.toInt() ?? 0,
-      incorrectCount: (json['incorrectCount'] as num?)?.toInt() ?? 0,
-      answersGiven: rawAns
-          .map(
-            (e) => NumixAnswerFeedback.fromJson(
-              Map<String, dynamic>.from(e as Map),
-            ),
-          )
-          .toList(),
+      incorrectCount: (json['incorrectCount'] as num?)?.toInt() ?? derivedWrong,
+      livesRemaining: livesRemaining,
+      livesUsed: livesUsed,
+      maxLives: maxLives,
+      questionsAttempted:
+          (json['questionsAttempted'] as num?)?.toInt() ?? parsedAnswers.length,
+      answersGiven: parsedAnswers,
     );
   }
 }
@@ -159,9 +184,13 @@ class NumixAttemptSnapshot {
 class NumixResultSummary {
   final String dateKey;
   final ConnectDifficulty difficulty;
+  final String status; // completed | failed
   final int totalQuestions;
+  final int questionsAttempted;
   final int correctCount;
   final int incorrectCount;
+  final int livesUsed;
+  final int maxLives;
   final int accuracyPercent;
   final int completionTimeMs;
   final int? globalRank;
@@ -174,9 +203,13 @@ class NumixResultSummary {
   const NumixResultSummary({
     required this.dateKey,
     required this.difficulty,
+    this.status = 'completed',
     required this.totalQuestions,
+    this.questionsAttempted = 0,
     required this.correctCount,
     required this.incorrectCount,
+    this.livesUsed = 0,
+    this.maxLives = 3,
     required this.accuracyPercent,
     required this.completionTimeMs,
     this.globalRank,
@@ -187,13 +220,28 @@ class NumixResultSummary {
     this.isLocalPreview = false,
   });
 
+  bool get isFailed => status == 'failed';
+
   factory NumixResultSummary.fromJson(Map<String, dynamic> json) {
+    final totalQ = (json['totalQuestions'] as num?)?.toInt() ?? 6;
+    final incorrect = (json['incorrectCount'] as num?)?.toInt() ?? 0;
+    final maxLives = (json['maxLives'] as num?)?.toInt() ?? 3;
+    final livesUsed =
+        (json['livesUsed'] as num?)?.toInt() ?? incorrect.clamp(0, maxLives);
+    final rawStatus = (json['status'] ?? '').toString().trim();
+    final effectiveStatus =
+        rawStatus.isNotEmpty ? rawStatus : (livesUsed >= maxLives ? 'failed' : 'completed');
     return NumixResultSummary(
       dateKey: (json['dateKey'] ?? '').toString(),
       difficulty: ConnectDifficulty.fromString(json['difficulty']?.toString()),
-      totalQuestions: (json['totalQuestions'] as num?)?.toInt() ?? 6,
+      status: effectiveStatus,
+      totalQuestions: totalQ,
+      questionsAttempted:
+          (json['questionsAttempted'] as num?)?.toInt() ?? totalQ,
       correctCount: (json['correctCount'] as num?)?.toInt() ?? 0,
-      incorrectCount: (json['incorrectCount'] as num?)?.toInt() ?? 0,
+      incorrectCount: incorrect,
+      livesUsed: livesUsed,
+      maxLives: maxLives,
       accuracyPercent: (json['accuracyPercent'] as num?)?.toInt() ?? 0,
       completionTimeMs: (json['completionTimeMs'] as num?)?.toInt() ?? 0,
       globalRank: (json['globalRank'] as num?)?.toInt(),

@@ -12,6 +12,7 @@ const {
   ensureUserProfile,
 } = require('./connect_service');
 const {
+  NUMIX_MAX_LIVES,
   validateNumixChallenge,
   generateNumixForDateKey,
   getBackupNumixForDateKey,
@@ -27,7 +28,8 @@ function buildPublicNumixPayload(challenge) {
     dateKey: challenge.dateKey,
     difficulty: challenge.difficulty,
     questionCount: challenge.questionCount,
-    timeLimitSec: challenge.timeLimitSec,
+    timeLimitSec: 0,
+    maxLives: challenge.maxLives || NUMIX_MAX_LIVES,
     questions: challenge.questions,
     signatureHash: challenge.signatureHash,
     opensAtMs: challenge.opensAtMs,
@@ -261,6 +263,8 @@ async function computeNumixRankings({ db, dateKey, uid }) {
     accuracyPercent: entry.accuracyPercent ?? 0,
     correctCount: entry.correctCount ?? 0,
     totalQuestions: entry.totalQuestions ?? 6,
+    livesUsed: entry.livesUsed ?? 0,
+    challengeStatus: entry.challengeStatus || 'completed',
     globalRank: idx + 1,
     isCurrentUser: entry.uid === uid,
   }));
@@ -292,7 +296,7 @@ async function getDailyState({ db, uid, displayName, nowMs = Date.now() }) {
   const activeKey = challenge.dateKey;
 
   const attemptSnap = await db.collection('numix_attempts').doc(`${uid}_${activeKey}`).get();
-  const attempt = attemptSnap.exists
+  const rawAttempt = attemptSnap.exists
     ? attemptSnap.data()
     : {
         dateKey: activeKey,
@@ -303,17 +307,44 @@ async function getDailyState({ db, uid, displayName, nowMs = Date.now() }) {
         answersGiven: [],
         correctCount: 0,
         incorrectCount: 0,
+        livesRemaining: NUMIX_MAX_LIVES,
+        livesUsed: 0,
+        maxLives: NUMIX_MAX_LIVES,
+        questionsAttempted: 0,
       };
+  const answersLen = Array.isArray(rawAttempt.answersGiven)
+    ? rawAttempt.answersGiven.length
+    : 0;
+  const derivedWrong = Array.isArray(rawAttempt.answersGiven)
+    ? rawAttempt.answersGiven.filter((a) => !a.isCorrect).length
+    : (rawAttempt.incorrectCount || 0);
+  const livesUsed = Number.isInteger(rawAttempt.livesUsed)
+    ? rawAttempt.livesUsed
+    : Math.min(NUMIX_MAX_LIVES, derivedWrong);
+  const livesRemaining = Number.isInteger(rawAttempt.livesRemaining)
+    ? rawAttempt.livesRemaining
+    : Math.max(0, NUMIX_MAX_LIVES - livesUsed);
+  const attempt = {
+    ...rawAttempt,
+    livesUsed,
+    livesRemaining,
+    maxLives: rawAttempt.maxLives || NUMIX_MAX_LIVES,
+    questionsAttempted: rawAttempt.questionsAttempted ?? answersLen,
+  };
 
   let resultSummary = null;
-  if (attempt.status === 'completed') {
+  if (attempt.status === 'completed' || attempt.status === 'failed') {
     const rankings = await computeNumixRankings({ db, dateKey: activeKey, uid });
     resultSummary = {
       dateKey: activeKey,
       difficulty: challenge.difficulty,
+      status: attempt.status,
       totalQuestions: challenge.questionCount,
+      questionsAttempted: attempt.questionsAttempted,
       correctCount: attempt.correctCount || 0,
-      incorrectCount: attempt.incorrectCount || 0,
+      incorrectCount: attempt.incorrectCount ?? livesUsed,
+      livesUsed,
+      maxLives: NUMIX_MAX_LIVES,
       accuracyPercent: attempt.accuracyPercent || 0,
       completionTimeMs: attempt.completionTimeMs || 0,
       globalRank: rankings.currentUserGlobalEntry
@@ -363,14 +394,23 @@ async function startAttempt({ db, uid, displayName, nowMs = Date.now() }) {
     const snap = await tx.get(attemptRef);
     if (snap.exists) {
       const existing = snap.data();
-      if (existing.status === 'completed') {
+      if (existing.status === 'completed' || existing.status === 'failed') {
         throw new ConnectServiceError(
           409,
           'already_completed',
           'You have already completed today’s official Numix challenge.'
         );
       }
-      return { ...existing, resumed: true };
+      return {
+        ...existing,
+        livesUsed: existing.livesUsed ?? 0,
+        livesRemaining: existing.livesRemaining ?? NUMIX_MAX_LIVES,
+        maxLives: existing.maxLives || NUMIX_MAX_LIVES,
+        questionsAttempted:
+          existing.questionsAttempted ??
+          (Array.isArray(existing.answersGiven) ? existing.answersGiven.length : 0),
+        resumed: true,
+      };
     }
 
     const created = {
@@ -383,6 +423,10 @@ async function startAttempt({ db, uid, displayName, nowMs = Date.now() }) {
       answersGiven: [],
       correctCount: 0,
       incorrectCount: 0,
+      livesRemaining: NUMIX_MAX_LIVES,
+      livesUsed: 0,
+      maxLives: NUMIX_MAX_LIVES,
+      questionsAttempted: 0,
       completionTimeMs: 0,
       accuracyPercent: 0,
     };
@@ -399,8 +443,8 @@ async function startAttempt({ db, uid, displayName, nowMs = Date.now() }) {
 }
 
 /**
- * Validates and persists one question answer on the server (or concludes on timeout).
- * Completes official attempt automatically when final question is answered or timed out.
+ * Validates and persists one question answer on the server under the 3-life rule
+ * with a server-authoritative count-up timer (no countdown/timeout).
  */
 async function submitAnswer({
   db,
@@ -408,10 +452,21 @@ async function submitAnswer({
   displayName,
   questionId,
   chosenOption,
-  timedOut = false,
   dateKey,
   nowMs = Date.now(),
 }) {
+  if (!questionId || chosenOption === undefined || chosenOption === null) {
+    throw new ConnectServiceError(
+      400,
+      'invalid_answer',
+      'A questionId and numeric option are required.'
+    );
+  }
+  const numericChoice = Number(chosenOption);
+  if (!Number.isFinite(numericChoice)) {
+    throw new ConnectServiceError(400, 'invalid_answer', 'Invalid option value.');
+  }
+
   const profile = await ensureUserProfile({ db, uid, displayName, nowMs });
   const activeKey = dateKey || getActiveDateKeyAt(nowMs);
   const privSnap = await db.collection('numix_challenges_private').doc(activeKey).get();
@@ -447,7 +502,11 @@ async function submitAnswer({
       );
     }
     const attemptData = attemptSnap.data();
-    if (attemptData.status === 'completed' || existingResultSnap.exists) {
+    if (
+      attemptData.status === 'completed' ||
+      attemptData.status === 'failed' ||
+      existingResultSnap.exists
+    ) {
       throw new ConnectServiceError(
         409,
         'already_completed',
@@ -460,63 +519,94 @@ async function submitAnswer({
       ? [...attemptData.answersGiven]
       : [];
 
-    let answerFeedback = null;
-
-    if (!timedOut) {
-      const currentQ = privChallenge.questions[attemptData.currentIndex];
-      if (!currentQ || currentQ.id !== questionId) {
-        throw new ConnectServiceError(
-          400,
-          'invalid_question_order',
-          'Question out of sync with active attempt.'
-        );
-      }
-      const correctAns = privChallenge.answers[currentQ.id];
-      const numericChoice = Number(chosenOption);
-      const isCorrect = Number.isFinite(numericChoice) && numericChoice === correctAns;
-      answerFeedback = {
-        questionId: currentQ.id,
-        chosenOption: numericChoice,
-        correctAnswer: correctAns,
-        isCorrect,
-      };
-      answersGiven.push(answerFeedback);
+    const existingWrong = answersGiven.filter((a) => !a.isCorrect).length;
+    const priorLivesRemaining = Number.isInteger(attemptData.livesRemaining)
+      ? attemptData.livesRemaining
+      : Math.max(0, NUMIX_MAX_LIVES - existingWrong);
+    if (existingWrong >= NUMIX_MAX_LIVES || priorLivesRemaining <= 0) {
+      throw new ConnectServiceError(
+        409,
+        'no_lives_remaining',
+        'All 3 lives have been used for today’s Numix challenge.'
+      );
     }
 
+    if (answersGiven.some((a) => a.questionId === questionId)) {
+      throw new ConnectServiceError(
+        409,
+        'duplicate_question_answer',
+        'This question has already been answered.'
+      );
+    }
+
+    const currentQ = privChallenge.questions[attemptData.currentIndex];
+    if (!currentQ || currentQ.id !== questionId) {
+      throw new ConnectServiceError(
+        400,
+        'invalid_question_order',
+        'Question out of sync with active attempt.'
+      );
+    }
+
+    const correctAns = privChallenge.answers[currentQ.id];
+    const isCorrect = numericChoice === correctAns;
+    const answerFeedback = {
+      questionId: currentQ.id,
+      chosenOption: numericChoice,
+      correctAnswer: correctAns,
+      isCorrect,
+    };
+    answersGiven.push(answerFeedback);
+
     const correctCount = answersGiven.filter((a) => a.isCorrect).length;
-    const incorrectCount = totalQuestions - correctCount;
+    const wrongCount = answersGiven.filter((a) => !a.isCorrect).length;
+    const questionsAttempted = answersGiven.length;
+    const livesUsed = Math.min(NUMIX_MAX_LIVES, wrongCount);
+    const livesRemaining = Math.max(0, NUMIX_MAX_LIVES - livesUsed);
     const accuracyPercent = Math.round((correctCount / totalQuestions) * 100);
-    const nextIndex = timedOut ? totalQuestions : answersGiven.length;
-    const isFinished = timedOut || answersGiven.length >= totalQuestions;
+
+    const hasFailed = livesRemaining <= 0;
+    const hasCompletedAll = questionsAttempted >= totalQuestions && !hasFailed;
+    const isFinished = hasFailed || hasCompletedAll;
+    const finalStatus = hasFailed ? 'failed' : 'completed';
 
     if (!isFinished) {
-      tx.update(attemptRef, {
-        currentIndex: nextIndex,
+      const updatedAttempt = {
+        ...attemptData,
+        currentIndex: questionsAttempted,
         answersGiven,
         correctCount,
-        incorrectCount: answersGiven.length - correctCount,
+        incorrectCount: wrongCount,
+        livesRemaining,
+        livesUsed,
+        maxLives: NUMIX_MAX_LIVES,
+        questionsAttempted,
+        updatedAtMs: nowMs,
+      };
+      tx.update(attemptRef, {
+        currentIndex: questionsAttempted,
+        answersGiven,
+        correctCount,
+        incorrectCount: wrongCount,
+        livesRemaining,
+        livesUsed,
+        maxLives: NUMIX_MAX_LIVES,
+        questionsAttempted,
         updatedAtMs: nowMs,
       });
       return {
         completed: false,
         answerFeedback,
-        attempt: {
-          ...attemptData,
-          currentIndex: nextIndex,
-          answersGiven,
-          correctCount,
-          incorrectCount: answersGiven.length - correctCount,
-        },
+        attempt: updatedAttempt,
       };
     }
 
-    const maxAllowedMs = (privChallenge.timeLimitSec || 90) * 1000;
-    const rawElapsedMs = Math.max(1000, nowMs - attemptData.startedAtMs);
-    const completionTimeMs = Math.min(maxAllowedMs, rawElapsedMs);
+    // Server-authoritative count-up elapsed time (no time limit cap)
+    const completionTimeMs = Math.max(1000, nowMs - attemptData.startedAtMs);
     const profData = profSnap.exists ? profSnap.data() : profile;
 
     const prevBest = profData.numixBestTimeMs;
-    const qualifiesForBest = accuracyPercent >= 50;
+    const qualifiesForBest = finalStatus === 'completed';
     const nextBest = qualifiesForBest
       ? typeof prevBest === 'number' && prevBest > 0
         ? Math.min(prevBest, completionTimeMs)
@@ -525,16 +615,22 @@ async function submitAnswer({
 
     const yesterdayKey = addDaysToDateKey(activeKey, -1);
     const nextStreak =
-      profData.numixLastCompletedDateKey === yesterdayKey
-        ? (profData.numixCurrentStreak || 0) + 1
-        : 1;
+      finalStatus === 'completed'
+        ? (profData.numixLastCompletedDateKey === yesterdayKey
+            ? (profData.numixCurrentStreak || 0) + 1
+            : 1)
+        : (profData.numixCurrentStreak || 0);
 
     tx.update(attemptRef, {
-      status: 'completed',
-      currentIndex: totalQuestions,
+      status: finalStatus,
+      currentIndex: questionsAttempted,
       answersGiven,
       correctCount,
-      incorrectCount,
+      incorrectCount: wrongCount,
+      livesRemaining,
+      livesUsed,
+      maxLives: NUMIX_MAX_LIVES,
+      questionsAttempted,
       accuracyPercent,
       completionTimeMs,
       completedAtMs: nowMs,
@@ -550,8 +646,12 @@ async function submitAnswer({
       completionTimeMs,
       accuracyPercent,
       correctCount,
-      incorrectCount,
+      incorrectCount: wrongCount,
+      livesUsed,
+      maxLives: NUMIX_MAX_LIVES,
+      questionsAttempted,
       totalQuestions,
+      challengeStatus: finalStatus,
       difficulty: privChallenge.difficulty,
       completedAtMs: nowMs,
       verifiedServerSide: true,
@@ -559,18 +659,27 @@ async function submitAnswer({
 
     tx.update(profileRef, {
       numixBestTimeMs: nextBest,
-      numixCompletedCount: (profData.numixCompletedCount || 0) + 1,
+      numixCompletedCount:
+        finalStatus === 'completed'
+          ? (profData.numixCompletedCount || 0) + 1
+          : (profData.numixCompletedCount || 0),
       numixCurrentStreak: nextStreak,
-      numixLastCompletedDateKey: activeKey,
+      ...(finalStatus === 'completed'
+        ? { numixLastCompletedDateKey: activeKey }
+        : {}),
       updatedAtMs: nowMs,
     });
 
     tx.set(historyRef, {
       dateKey: activeKey,
       difficulty: privChallenge.difficulty,
+      status: finalStatus,
       completionTimeMs,
       accuracyPercent,
       correctCount,
+      incorrectCount: wrongCount,
+      livesUsed,
+      questionsAttempted,
       totalQuestions,
       completedAtMs: nowMs,
     });
@@ -578,9 +687,13 @@ async function submitAnswer({
     return {
       completed: true,
       answerFeedback,
+      status: finalStatus,
       completionTimeMs,
       correctCount,
-      incorrectCount,
+      incorrectCount: wrongCount,
+      livesUsed,
+      maxLives: NUMIX_MAX_LIVES,
+      questionsAttempted,
       totalQuestions,
       accuracyPercent,
       personalBestMs: nextBest,
@@ -611,9 +724,13 @@ async function submitAnswer({
     result: {
       dateKey: activeKey,
       difficulty: privChallenge.difficulty,
+      status: txOut.status,
       totalQuestions: txOut.totalQuestions,
+      questionsAttempted: txOut.questionsAttempted,
       correctCount: txOut.correctCount,
       incorrectCount: txOut.incorrectCount,
+      livesUsed: txOut.livesUsed,
+      maxLives: txOut.maxLives,
       accuracyPercent: txOut.accuracyPercent,
       completionTimeMs: txOut.completionTimeMs,
       globalRank,

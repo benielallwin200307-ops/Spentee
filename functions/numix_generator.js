@@ -8,33 +8,39 @@ const {
   getWindowForDateKey,
 } = require('./connect_generator');
 
+const NUMIX_MAX_LIVES = 3;
+
 const NUMIX_DIFFICULTY_SPECS = {
   easy: {
     key: 'easy',
     label: 'Easy',
     questionCount: 6,
-    timeLimitSec: 90,
+    timeLimitSec: 0,
+    maxLives: NUMIX_MAX_LIVES,
     subtitle: 'Addition & subtraction patterns',
   },
   medium: {
     key: 'medium',
     label: 'Medium',
     questionCount: 6,
-    timeLimitSec: 105,
+    timeLimitSec: 0,
+    maxLives: NUMIX_MAX_LIVES,
     subtitle: 'Multiplication, division & mixed sequences',
   },
   hard: {
     key: 'hard',
     label: 'Hard',
     questionCount: 6,
-    timeLimitSec: 120,
+    timeLimitSec: 0,
+    maxLives: NUMIX_MAX_LIVES,
     subtitle: 'Alternating & multi-step patterns',
   },
   expert: {
     key: 'expert',
     label: 'Expert',
     questionCount: 6,
-    timeLimitSec: 135,
+    timeLimitSec: 0,
+    maxLives: NUMIX_MAX_LIVES,
     subtitle: 'Squares, cubes & complex progressions',
   },
 };
@@ -324,7 +330,8 @@ function buildBundleFromQuestions(dateKey, spec, fullQuestions, isBackup) {
       dateKey,
       difficulty: spec.key,
       questionCount: publicQuestions.length,
-      timeLimitSec: spec.timeLimitSec,
+      timeLimitSec: 0,
+      maxLives: NUMIX_MAX_LIVES,
       questions: publicQuestions,
       signatureHash,
       opensAtMs,
@@ -400,6 +407,7 @@ function generateNumixForDateKey({
 }
 
 module.exports = {
+  NUMIX_MAX_LIVES,
   NUMIX_DIFFICULTY_SPECS,
   getNumixDifficultySpecForDateKey,
   validateNumixChallenge,

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../games/connect/connect_models.dart';
 import '../../games/numix/numix_models.dart';
@@ -32,11 +33,12 @@ class NumixPlayScreen extends StatefulWidget {
 class _NumixPlayScreenState extends State<NumixPlayScreen> {
   late int _clockOffsetMs;
   late int _startedAtMs;
-  late int _timeLimitMs;
-  late int _remainingMs;
+  late int _elapsedMs;
   late int _currentIndex;
   late int _correctCount;
   late int _incorrectCount;
+  late int _livesRemaining;
+  late int _maxLives;
 
   Timer? _tickTimer;
   bool _submittingOption = false;
@@ -48,39 +50,38 @@ class _NumixPlayScreenState extends State<NumixPlayScreen> {
   @override
   void initState() {
     super.initState();
-    final localNow = DateTime.now().millisecondsSinceEpoch;
+    final localNow = NumixService.instance.currentTime().millisecondsSinceEpoch;
     _clockOffsetMs = widget.dailyState.serverNowMs - localNow;
     _startedAtMs = widget.attempt.startedAtMs > 0
         ? widget.attempt.startedAtMs
         : widget.dailyState.serverNowMs;
-    _timeLimitMs = widget.dailyState.challenge.timeLimitSec * 1000;
     _currentIndex = widget.attempt.currentIndex;
     _correctCount = widget.attempt.correctCount;
     _incorrectCount = widget.attempt.incorrectCount;
-    _remainingMs = _computeRemainingMs();
+    _maxLives = widget.attempt.maxLives > 0 ? widget.attempt.maxLives : 3;
+    _livesRemaining = widget.attempt.livesRemaining.clamp(0, _maxLives);
+    _elapsedMs = _computeElapsedMs();
 
     _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted || _finished) return;
-      final rem = _computeRemainingMs();
-      setState(() => _remainingMs = rem);
-      if (rem <= 0 && !_submittingOption) {
-        _handleTimeout();
-      }
+      setState(() => _elapsedMs = _computeElapsedMs());
     });
-
-    if (_remainingMs <= 0) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _handleTimeout());
-    }
   }
 
-  int _computeRemainingMs() {
-    final serverNow = DateTime.now().millisecondsSinceEpoch + _clockOffsetMs;
-    final elapsed = (serverNow - _startedAtMs).clamp(0, _timeLimitMs);
-    return (_timeLimitMs - elapsed).clamp(0, _timeLimitMs);
+  int _computeElapsedMs() {
+    final serverNow =
+        NumixService.instance.currentTime().millisecondsSinceEpoch +
+            _clockOffsetMs;
+    return math.max(0, serverNow - _startedAtMs);
   }
 
   Future<void> _selectOption(int chosenValue) async {
-    if (_submittingOption || _finished || _activeFeedback != null) return;
+    if (_submittingOption ||
+        _finished ||
+        _activeFeedback != null ||
+        _livesRemaining <= 0) {
+      return;
+    }
     final questions = widget.dailyState.challenge.questions;
     if (_currentIndex >= questions.length) return;
     final question = questions[_currentIndex];
@@ -106,9 +107,12 @@ class _NumixPlayScreenState extends State<NumixPlayScreen> {
         _activeFeedback = fb;
         if (fb != null) {
           if (fb.isCorrect) {
-            _correctCount++;
+            _correctCount = res.attempt?.correctCount ?? (_correctCount + 1);
           } else {
-            _incorrectCount++;
+            _incorrectCount =
+                res.attempt?.incorrectCount ?? (_incorrectCount + 1);
+            _livesRemaining = res.attempt?.livesRemaining ??
+                math.max(0, _livesRemaining - 1);
           }
         }
       });
@@ -134,33 +138,6 @@ class _NumixPlayScreenState extends State<NumixPlayScreen> {
         _errorMsg = e is ConnectApiException
             ? e.message
             : 'Could not submit answer. Tap to retry.';
-      });
-    }
-  }
-
-  Future<void> _handleTimeout() async {
-    if (_submittingOption || _finished) return;
-    setState(() {
-      _submittingOption = true;
-      _errorMsg = null;
-    });
-    try {
-      final res = await NumixService.instance.submitAnswer(
-        displayName: widget.displayName,
-        dateKey: widget.dailyState.challenge.dateKey,
-        timedOut: true,
-      );
-      if (!mounted) return;
-      if (res.completed && res.result != null) {
-        await _openResult(res.result!);
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _submittingOption = false;
-        _errorMsg = e is ConnectApiException
-            ? e.message
-            : 'Time expired — tap Retry to save result.';
       });
     }
   }
@@ -200,7 +177,6 @@ class _NumixPlayScreenState extends State<NumixPlayScreen> {
     final questions = challenge.questions;
     final safeIdx = _currentIndex.clamp(0, questions.length - 1);
     final q = questions[safeIdx];
-    final isLowTime = _remainingMs <= 15000;
 
     return Scaffold(
       backgroundColor: AppTheme.bgDark,
@@ -254,7 +230,7 @@ class _NumixPlayScreenState extends State<NumixPlayScreen> {
 
                 const SizedBox(height: 16),
 
-                // Countdown Timer + Question Progress
+                // Count-Up Timer + Question Progress
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -265,43 +241,35 @@ class _NumixPlayScreenState extends State<NumixPlayScreen> {
                         vertical: 8,
                       ),
                       decoration: BoxDecoration(
-                        color: isLowTime
-                            ? const Color(0xFF2B101C)
-                            : const Color(0xFF071D2C),
+                        color: const Color(0xFF071D2C),
                         borderRadius: BorderRadius.circular(20),
                         border: Border.all(
-                          color: isLowTime
-                              ? AppTheme.accentPink
-                              : const Color(0xFF38BDF8).withValues(alpha: 0.7),
+                          color: const Color(0xFF38BDF8).withValues(alpha: 0.7),
                           width: 1.3,
                         ),
                       ),
                       child: Row(
                         children: [
-                          Icon(
+                          const Icon(
                             Icons.timer_outlined,
-                            color: isLowTime
-                                ? AppTheme.accentPink
-                                : const Color(0xFF38BDF8),
+                            color: Color(0xFF38BDF8),
                             size: 18,
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            ConnectSchedule.formatDurationClock(_remainingMs),
-                            style: TextStyle(
-                              color: isLowTime
-                                  ? AppTheme.accentPink
-                                  : Colors.white,
+                            ConnectSchedule.formatDurationClock(_elapsedMs),
+                            style: const TextStyle(
+                              color: Colors.white,
                               fontSize: 18,
                               fontWeight: FontWeight.w800,
-                              fontFeatures: const [FontFeature.tabularFigures()],
+                              fontFeatures: [FontFeature.tabularFigures()],
                             ),
                           ),
                         ],
                       ),
                     ),
                     Text(
-                      'Question ${_currentIndex + 1} of ${questions.length}',
+                      'Question ${safeIdx + 1} of ${questions.length}',
                       key: const ValueKey('numix_progress_text'),
                       style: const TextStyle(
                         color: Color(0xFFB5C7D4),
@@ -314,11 +282,11 @@ class _NumixPlayScreenState extends State<NumixPlayScreen> {
 
                 const SizedBox(height: 10),
 
-                // Progress Bar + Score Pills
+                // Progress Bar + Lives + Score Pills
                 ClipRRect(
                   borderRadius: BorderRadius.circular(8),
                   child: LinearProgressIndicator(
-                    value: (_currentIndex + 1) / questions.length,
+                    value: (safeIdx + 1) / questions.length,
                     minHeight: 7,
                     backgroundColor: const Color(0xFF0B2233),
                     valueColor: const AlwaysStoppedAnimation<Color>(
@@ -330,8 +298,50 @@ class _NumixPlayScreenState extends State<NumixPlayScreen> {
                 const SizedBox(height: 10),
 
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
                   children: [
+                    Container(
+                      key: const ValueKey('numix_lives_row'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1E1020),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: _livesRemaining <= 1
+                              ? AppTheme.accentPink
+                              : const Color(0xFF3F233A),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (int i = 0; i < _maxLives; i++) ...[
+                            Icon(
+                              i < _livesRemaining
+                                  ? Icons.favorite_rounded
+                                  : Icons.favorite_border_rounded,
+                              color: i < _livesRemaining
+                                  ? AppTheme.accentPink
+                                  : const Color(0xFF6B5368),
+                              size: 16,
+                            ),
+                            if (i < _maxLives - 1) const SizedBox(width: 4),
+                          ],
+                          const SizedBox(width: 6),
+                          Text(
+                            '$_livesRemaining/$_maxLives',
+                            style: const TextStyle(
+                              color: Color(0xFFFFC1D3),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Spacer(),
                     Text(
                       '✓ $_correctCount',
                       style: const TextStyle(
@@ -463,14 +473,6 @@ class _NumixPlayScreenState extends State<NumixPlayScreen> {
                       ),
                     ),
                   ),
-                  if (_remainingMs <= 0)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: ElevatedButton(
-                        onPressed: _handleTimeout,
-                        child: const Text('Retry Submit'),
-                      ),
-                    ),
                 ],
 
                 // 2x2 Option Buttons
