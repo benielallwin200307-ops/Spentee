@@ -399,6 +399,7 @@ class MemoraDailyState {
 }
 
 class MemoraLeaderboardEntry {
+  final String resultId;
   final String uid;
   final String displayName;
   final String avatarInitial;
@@ -407,9 +408,12 @@ class MemoraLeaderboardEntry {
   final int completionTimeMs;
   final int movesCount;
   final int matchedPairsCount;
+  final int likeCount;
+  final bool likedByCurrentUser;
   final bool isCurrentUser;
 
   const MemoraLeaderboardEntry({
+    this.resultId = '',
     required this.uid,
     required this.displayName,
     required this.avatarInitial,
@@ -418,8 +422,31 @@ class MemoraLeaderboardEntry {
     required this.completionTimeMs,
     required this.movesCount,
     this.matchedPairsCount = 0,
+    this.likeCount = 0,
+    this.likedByCurrentUser = false,
     this.isCurrentUser = false,
   });
+
+  MemoraLeaderboardEntry copyWithLikes({
+    required int likeCount,
+    required bool likedByCurrentUser,
+    String? resultId,
+  }) {
+    return MemoraLeaderboardEntry(
+      resultId: resultId ?? this.resultId,
+      uid: uid,
+      displayName: displayName,
+      avatarInitial: avatarInitial,
+      spenteeId: spenteeId,
+      globalRank: globalRank,
+      completionTimeMs: completionTimeMs,
+      movesCount: movesCount,
+      matchedPairsCount: matchedPairsCount,
+      likeCount: likeCount < 0 ? 0 : likeCount,
+      likedByCurrentUser: isCurrentUser ? false : likedByCurrentUser,
+      isCurrentUser: isCurrentUser,
+    );
+  }
 
   factory MemoraLeaderboardEntry.fromJson(
     Map<String, dynamic> json, {
@@ -430,7 +457,11 @@ class MemoraLeaderboardEntry {
     final initial = (json['avatarInitial'] ??
             (name.isNotEmpty ? name[0].toUpperCase() : 'S'))
         .toString();
+    final isMe = json['isCurrentUser'] == true ||
+        (currentUid != null && currentUid.isNotEmpty && uid == currentUid);
+    final rawLikes = (json['likeCount'] as num?)?.toInt() ?? 0;
     return MemoraLeaderboardEntry(
+      resultId: (json['resultId'] ?? '').toString(),
       uid: uid,
       displayName: name,
       avatarInitial: initial,
@@ -439,8 +470,9 @@ class MemoraLeaderboardEntry {
       completionTimeMs: (json['completionTimeMs'] as num?)?.toInt() ?? 0,
       movesCount: (json['movesCount'] as num?)?.toInt() ?? 0,
       matchedPairsCount: (json['matchedPairsCount'] as num?)?.toInt() ?? 0,
-      isCurrentUser: json['isCurrentUser'] == true ||
-          (currentUid != null && currentUid.isNotEmpty && uid == currentUid),
+      likeCount: rawLikes < 0 ? 0 : rawLikes,
+      likedByCurrentUser: !isMe && json['likedByCurrentUser'] == true,
+      isCurrentUser: isMe,
     );
   }
 }
@@ -499,6 +531,35 @@ class MemoraLeaderboardData {
     this.totalPlayers = 0,
     this.isLocalPreview = false,
   });
+
+  MemoraLeaderboardData withUpdatedFriendLike({
+    required String targetUid,
+    required int likeCount,
+    required bool likedByCurrentUser,
+    String? resultId,
+  }) {
+    final updatedFriends = friendEntries
+        .map(
+          (entry) => entry.uid == targetUid
+              ? entry.copyWithLikes(
+                  likeCount: likeCount,
+                  likedByCurrentUser: likedByCurrentUser,
+                  resultId: resultId,
+                )
+              : entry,
+        )
+        .toList();
+    return MemoraLeaderboardData(
+      dateKey: dateKey,
+      globalEntries: globalEntries,
+      friendEntries: updatedFriends,
+      personalHistory: personalHistory,
+      currentUserGlobalEntry: currentUserGlobalEntry,
+      friendsRank: friendsRank,
+      totalPlayers: totalPlayers,
+      isLocalPreview: isLocalPreview,
+    );
+  }
 
   factory MemoraLeaderboardData.fromJson(
     Map<String, dynamic> json, {

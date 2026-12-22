@@ -315,3 +315,114 @@ Future<void> showConnectInstructionsSheet(BuildContext context) {
     },
   );
 }
+
+/// Compact LinkedIn-style thumbs-up Like control for Friends leaderboard rows.
+///
+/// Renders only on the Friends leaderboard tab:
+/// - For eligible friends (`!isCurrentUser`), renders a compact interactive pill
+///   showing a thumbs-up icon and the Like count.
+/// - For the current user's own row (`isCurrentUser == true`), tapping/liking is
+///   never permitted; if friends have liked their score (`likeCount > 0`), it
+///   renders a non-interactive read-only badge (`Icons.thumb_up_alt_outlined`),
+///   otherwise nothing.
+class FriendResultLikeButton extends StatelessWidget {
+  final String targetUid;
+  final int likeCount;
+  final bool liked;
+  final bool isCurrentUser;
+  final bool busy;
+  final VoidCallback? onTap;
+
+  const FriendResultLikeButton({
+    super.key,
+    required this.targetUid,
+    required this.likeCount,
+    required this.liked,
+    required this.isCurrentUser,
+    this.busy = false,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final safeCount = likeCount < 0 ? 0 : likeCount;
+
+    if (isCurrentUser) {
+      if (safeCount <= 0) {
+        return const SizedBox.shrink();
+      }
+      return Container(
+        key: ValueKey('like_received_$targetUid'),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: const Color(0xFF06252E),
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(color: const Color(0xFF13454E)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.thumb_up_alt_outlined,
+              size: 13.5,
+              color: Color(0xFF9FB4C2),
+            ),
+            const SizedBox(width: 4),
+            Text(
+              '$safeCount',
+              style: const TextStyle(
+                color: Color(0xFF9FB4C2),
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: ValueKey('like_btn_$targetUid'),
+        onTap: busy ? null : onTap,
+        borderRadius: BorderRadius.circular(11),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: liked ? const Color(0xFF063B32) : const Color(0xFF082030),
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(
+              color: liked ? AppTheme.primaryMint : const Color(0xFF1B455B),
+              width: liked ? 1.2 : 1.0,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                liked
+                    ? Icons.thumb_up_alt_rounded
+                    : Icons.thumb_up_alt_outlined,
+                size: 14,
+                color: liked ? AppTheme.primaryMint : const Color(0xFF9FB4C2),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                '$safeCount',
+                key: ValueKey('like_count_$targetUid'),
+                style: TextStyle(
+                  color: liked ? AppTheme.primaryMint : const Color(0xFFCBD9E4),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -5,6 +5,66 @@ import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import '../config/backend_config.dart';
 
+/// Normalized authentication session outcome for UI and state transitions.
+class AuthSessionResult {
+  final String uid;
+  final String displayName;
+  final String email;
+  final bool isAnonymous;
+  final bool emailVerificationPending;
+
+  const AuthSessionResult({
+    required this.uid,
+    this.displayName = '',
+    this.email = '',
+    this.isAnonymous = false,
+    this.emailVerificationPending = false,
+  });
+
+  factory AuthSessionResult.fromFirebaseUser(
+    User user, {
+    String fallbackName = '',
+    String fallbackEmail = '',
+  }) {
+    final cleanFallbackName = fallbackName.trim();
+    final resolvedName = user.displayName?.isNotEmpty == true
+        ? user.displayName!
+        : (cleanFallbackName.isNotEmpty
+            ? cleanFallbackName
+            : (user.isAnonymous
+                ? 'Guest'
+                : (user.email?.split('@').first ?? 'Spentee User')));
+    return AuthSessionResult(
+      uid: user.uid,
+      displayName: resolvedName,
+      email: user.email ?? fallbackEmail,
+      isAnonymous: user.isAnonymous,
+      emailVerificationPending:
+          AuthService.shouldEnforceVerificationForUser(user),
+    );
+  }
+}
+
+/// Result returned when linking a Google credential to an anonymous guest user.
+class GuestGoogleLinkResult {
+  final UserCredential? userCredential;
+  final AuthSessionResult? linkedSession;
+  final OAuthCredential? conflictCredential;
+  final String? conflictEmail;
+  final Future<AuthSessionResult> Function()? testConflictSignIn;
+
+  const GuestGoogleLinkResult({
+    this.userCredential,
+    this.linkedSession,
+    this.conflictCredential,
+    this.conflictEmail,
+    this.testConflictSignIn,
+  });
+
+  bool get hasConflict =>
+      conflictCredential != null || testConflictSignIn != null;
+}
+
 /// Centralized Firebase Authentication and Google Sign-In service
 /// utilizing Android Credential Manager.
 class AuthService {
@@ -32,6 +92,38 @@ class AuthService {
     String? displayName,
     String? idToken,
   })? testBrandedEmailHandler;
+
+  @visibleForTesting
+  Future<AuthSessionResult> Function()? testSignInAsGuest;
+
+  @visibleForTesting
+  Future<AuthSessionResult> Function({
+    required String email,
+    required String password,
+    required String fullName,
+  })? testLinkGuestWithEmail;
+
+  @visibleForTesting
+  Future<GuestGoogleLinkResult?> Function()? testLinkGuestWithGoogle;
+
+  @visibleForTesting
+  Future<AuthSessionResult> Function({
+    required String email,
+    required String password,
+  })? testSignInWithEmail;
+
+  @visibleForTesting
+  Future<AuthSessionResult?> Function()? testSignInWithGoogleForLogin;
+
+  @visibleForTesting
+  void resetTestingHooks() {
+    testBrandedEmailHandler = null;
+    testSignInAsGuest = null;
+    testLinkGuestWithEmail = null;
+    testLinkGuestWithGoogle = null;
+    testSignInWithEmail = null;
+    testSignInWithGoogleForLogin = null;
+  }
 
   Future<bool> _trySendBrandedAuthEmail({
     required String type,
@@ -149,8 +241,10 @@ class AuthService {
 
   /// Determines whether an email/password user must verify their email before
   /// accessing protected cloud sync and app features.
-  /// Google Sign-In users and legacy pre-rollout email accounts are exempted.
+  /// Anonymous guest accounts, Google Sign-In users, and legacy pre-rollout
+  /// email accounts are exempted.
   static bool shouldEnforceVerificationForUser(User user) {
+    if (user.isAnonymous) return false;
     if (user.emailVerified) return false;
     final providers = user.providerData.map((p) => p.providerId).toList();
     if (providers.contains('google.com')) return false;
@@ -166,6 +260,208 @@ class AuthService {
     final user = currentUser;
     if (user == null) return false;
     return shouldEnforceVerificationForUser(user);
+  }
+
+  /// Sign in as an anonymous Firebase guest user.
+  Future<UserCredential> signInAsGuest() async {
+    return await _auth.signInAnonymously();
+  }
+
+  /// Session-normalized wrapper for Firebase Anonymous guest sign-in.
+  Future<AuthSessionResult> performGuestSignIn() async {
+    if (testSignInAsGuest != null) {
+      return await testSignInAsGuest!();
+    }
+    final cred = await signInAsGuest();
+    return AuthSessionResult.fromFirebaseUser(
+      cred.user!,
+      fallbackName: 'Guest',
+    );
+  }
+
+  /// Session-normalized wrapper for linking email/password onto a guest UID.
+  Future<AuthSessionResult> performGuestLinkWithEmail({
+    required String email,
+    required String password,
+    required String fullName,
+  }) async {
+    if (testLinkGuestWithEmail != null) {
+      return await testLinkGuestWithEmail!(
+        email: email,
+        password: password,
+        fullName: fullName,
+      );
+    }
+    final cred = await linkGuestWithEmail(
+      email: email,
+      password: password,
+      fullName: fullName,
+    );
+    final user = _auth.currentUser ?? cred.user!;
+    return AuthSessionResult.fromFirebaseUser(
+      user,
+      fallbackName: fullName,
+      fallbackEmail: email.trim().toLowerCase(),
+    );
+  }
+
+  /// Session-normalized wrapper for linking Google onto a guest UID.
+  Future<GuestGoogleLinkResult?> performGuestLinkWithGoogle() async {
+    if (testLinkGuestWithGoogle != null) {
+      return await testLinkGuestWithGoogle!();
+    }
+    final res = await linkGuestWithGoogle();
+    if (res == null || res.hasConflict) return res;
+    final user = _auth.currentUser ?? res.userCredential?.user;
+    if (user == null) return res;
+    return GuestGoogleLinkResult(
+      userCredential: res.userCredential,
+      linkedSession: AuthSessionResult.fromFirebaseUser(user),
+    );
+  }
+
+  /// Session-normalized sign-in after resolving a Google guest-link conflict.
+  Future<AuthSessionResult> performResolveGoogleConflictSignIn(
+    GuestGoogleLinkResult conflict,
+  ) async {
+    if (conflict.testConflictSignIn != null) {
+      return await conflict.testConflictSignIn!();
+    }
+    final cred = await signInWithOAuthCredential(conflict.conflictCredential!);
+    return AuthSessionResult.fromFirebaseUser(cred.user!);
+  }
+
+  /// Session-normalized wrapper for email/password sign-in.
+  Future<AuthSessionResult> performSignInWithEmail({
+    required String email,
+    required String password,
+  }) async {
+    if (testSignInWithEmail != null) {
+      return await testSignInWithEmail!(email: email, password: password);
+    }
+    final cred = await signInWithEmail(email: email, password: password);
+    return AuthSessionResult.fromFirebaseUser(
+      cred.user!,
+      fallbackEmail: email.trim().toLowerCase(),
+    );
+  }
+
+  /// Session-normalized wrapper for Google existing-account sign-in.
+  Future<AuthSessionResult?> performSignInWithGoogleForLogin() async {
+    if (testSignInWithGoogleForLogin != null) {
+      return await testSignInWithGoogleForLogin!();
+    }
+    final cred = await signInWithGoogleForLogin();
+    if (cred == null) return null;
+    return AuthSessionResult.fromFirebaseUser(cred.user!);
+  }
+
+  /// Upgrade the current anonymous guest user by linking email/password
+  /// credentials to the existing Firebase UID so all guest data stays intact.
+  ///
+  /// Throws [FirebaseAuthException] (`email-already-in-use` or
+  /// `credential-already-in-use`) when that email already belongs to an
+  /// existing account so callers can offer a safe sign-in or merge choice.
+  Future<UserCredential> linkGuestWithEmail({
+    required String email,
+    required String password,
+    required String fullName,
+  }) async {
+    final user = currentUser;
+    if (user == null || !user.isAnonymous) {
+      throw FirebaseAuthException(
+        code: 'no-guest-user',
+        message: 'No active guest session found.',
+      );
+    }
+    _lastInitialVerificationEmailFailed = false;
+    final cleanEmail = email.trim().toLowerCase();
+    final cleanName = fullName.trim();
+    final emailCred = EmailAuthProvider.credential(
+      email: cleanEmail,
+      password: password,
+    );
+    final credential = await user.linkWithCredential(emailCred);
+    final linkedUser = credential.user ?? _auth.currentUser;
+    if (linkedUser != null) {
+      if (cleanName.isNotEmpty) {
+        await linkedUser.updateDisplayName(cleanName);
+      }
+      try {
+        final token = await linkedUser.getIdToken(true);
+        final sentBranded = await _trySendBrandedAuthEmail(
+          type: 'verification',
+          email: linkedUser.email ?? cleanEmail,
+          displayName:
+              cleanName.isNotEmpty ? cleanName : linkedUser.displayName,
+          idToken: token,
+        );
+        if (!sentBranded) {
+          await linkedUser.sendEmailVerification();
+        }
+        _lastInitialVerificationEmailFailed = false;
+      } catch (e) {
+        _lastInitialVerificationEmailFailed = true;
+        debugPrint('Initial verification email send warning on link: $e');
+      }
+      try {
+        await linkedUser.reload();
+      } catch (_) {}
+    }
+    return credential;
+  }
+
+  /// Upgrade the current anonymous guest user by linking a Google account via
+  /// Android Credential Manager.
+  ///
+  /// Returns `null` if cancelled. If the selected Google account already belongs
+  /// to an existing Firebase user, returns a [GuestGoogleLinkResult] carrying
+  /// [conflictCredential] and [conflictEmail] without terminating the guest
+  /// session so the user can choose to sign in and/or merge safely.
+  Future<GuestGoogleLinkResult?> linkGuestWithGoogle() async {
+    final user = currentUser;
+    if (user == null || !user.isAnonymous) {
+      throw FirebaseAuthException(
+        code: 'no-guest-user',
+        message: 'No active guest session found.',
+      );
+    }
+    await _ensureInitialized();
+    try {
+      final GoogleSignInAccount googleUser =
+          await GoogleSignIn.instance.authenticate();
+      final GoogleSignInAuthentication googleAuth = googleUser.authentication;
+      final OAuthCredential credential = GoogleAuthProvider.credential(
+        idToken: googleAuth.idToken,
+      );
+      try {
+        final linked = await user.linkWithCredential(credential);
+        return GuestGoogleLinkResult(userCredential: linked);
+      } on FirebaseAuthException catch (e) {
+        if (e.code == 'credential-already-in-use' ||
+            e.code == 'email-already-in-use') {
+          return GuestGoogleLinkResult(
+            conflictCredential: credential,
+            conflictEmail: googleUser.email,
+          );
+        }
+        rethrow;
+      }
+    } on GoogleSignInException catch (e) {
+      if (e.code == GoogleSignInExceptionCode.canceled ||
+          e.code == GoogleSignInExceptionCode.interrupted) {
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  /// Sign in with an existing [OAuthCredential] (used after resolving a Google
+  /// guest-link account-already-exists conflict).
+  Future<UserCredential> signInWithOAuthCredential(
+    OAuthCredential credential,
+  ) async {
+    return await _auth.signInWithCredential(credential);
   }
 
   /// Create a new user with email and password, setting the display name and
@@ -518,8 +814,12 @@ class AuthService {
         case 'email-already-in-use':
         case 'EMAIL_EXISTS':
           return 'An account already exists for this email. Please log in.';
+        case 'credential-already-in-use':
+          return 'This sign-in credential is already linked to another Spentee account.';
+        case 'admin-restricted-operation':
+          return 'Guest sign-in is currently unavailable because Anonymous authentication is not enabled in Firebase Console.';
         case 'operation-not-allowed':
-          return 'Email/Password sign-in is not enabled. Please contact support.';
+          return 'This sign-in method is not enabled. Please contact support.';
         case 'weak-password':
           return 'The password is too weak. Please use at least 6 characters.';
         case 'network-request-failed':

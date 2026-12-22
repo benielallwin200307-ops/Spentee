@@ -34,6 +34,7 @@ class _ConnectLeaderboardScreenState extends State<ConnectLeaderboardScreen> {
   ConnectLeaderboardData? _boardData;
   List<ConnectFriendItem> _friends = const [];
   List<ConnectFriendRequestItem> _incoming = const [];
+  final Set<String> _likingUids = <String>{};
 
   @override
   void initState() {
@@ -95,6 +96,78 @@ class _ConnectLeaderboardScreenState extends State<ConnectLeaderboardScreen> {
         ),
       );
       _loadAll();
+    }
+  }
+
+  Future<void> _toggleFriendLike(ConnectLeaderboardEntry entry) async {
+    final board = _boardData;
+    if (board == null || entry.isCurrentUser || entry.uid == widget.uid) return;
+    if (_likingUids.contains(entry.uid)) return;
+
+    final prevLiked = entry.likedByCurrentUser;
+    final prevCount = entry.likeCount;
+    final nextLiked = !prevLiked;
+    final optimisticCount =
+        nextLiked ? prevCount + 1 : (prevCount > 0 ? prevCount - 1 : 0);
+
+    setState(() {
+      _likingUids.add(entry.uid);
+      _boardData = board.withUpdatedFriendLike(
+        targetUid: entry.uid,
+        likeCount: optimisticCount,
+        likedByCurrentUser: nextLiked,
+      );
+    });
+
+    try {
+      final res = await ConnectService.instance.toggleFriendResultLike(
+        uid: widget.uid,
+        targetUid: entry.uid,
+        dateKey: board.dateKey,
+        liked: nextLiked,
+        resultId: entry.resultId.isNotEmpty ? entry.resultId : null,
+      );
+      if (!mounted) return;
+      setState(() {
+        _likingUids.remove(entry.uid);
+        _boardData = _boardData?.withUpdatedFriendLike(
+          targetUid: entry.uid,
+          likeCount: res.likeCount,
+          likedByCurrentUser: res.likedByCurrentUser,
+          resultId: res.resultId,
+        );
+      });
+    } catch (e) {
+      if (!mounted) return;
+      if (e is ConnectApiException && e.code == 'already_liked') {
+        setState(() {
+          _likingUids.remove(entry.uid);
+          _boardData = _boardData?.withUpdatedFriendLike(
+            targetUid: entry.uid,
+            likeCount: prevCount > 0 ? prevCount : 1,
+            likedByCurrentUser: true,
+          );
+        });
+        _loadAll();
+        return;
+      }
+      setState(() {
+        _likingUids.remove(entry.uid);
+        _boardData = _boardData?.withUpdatedFriendLike(
+          targetUid: entry.uid,
+          likeCount: prevCount,
+          likedByCurrentUser: prevLiked,
+        );
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            e is ConnectApiException ? e.message : 'Unable to update like.',
+          ),
+          backgroundColor: AppTheme.accentPink,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     }
   }
 
@@ -427,7 +500,12 @@ class _ConnectLeaderboardScreenState extends State<ConnectLeaderboardScreen> {
             )
           else
             ...board.friendEntries.map(
-              (entry) => _LeaderboardRowTile(entry: entry),
+              (entry) => _LeaderboardRowTile(
+                entry: entry,
+                showLike: true,
+                likeBusy: _likingUids.contains(entry.uid),
+                onToggleLike: () => _toggleFriendLike(entry),
+              ),
             ),
         ],
       );
@@ -597,8 +675,16 @@ class _SegmentPill extends StatelessWidget {
 
 class _LeaderboardRowTile extends StatelessWidget {
   final ConnectLeaderboardEntry entry;
+  final bool showLike;
+  final bool likeBusy;
+  final VoidCallback? onToggleLike;
 
-  const _LeaderboardRowTile({required this.entry});
+  const _LeaderboardRowTile({
+    required this.entry,
+    this.showLike = false,
+    this.likeBusy = false,
+    this.onToggleLike,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -692,6 +778,18 @@ class _LeaderboardRowTile extends StatelessWidget {
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
+          if (showLike) ...[
+            if (!entry.isCurrentUser || entry.likeCount > 0)
+              const SizedBox(width: 8),
+            FriendResultLikeButton(
+              targetUid: entry.uid,
+              likeCount: entry.likeCount,
+              liked: entry.likedByCurrentUser,
+              isCurrentUser: entry.isCurrentUser,
+              busy: likeBusy,
+              onTap: onToggleLike,
+            ),
+          ],
         ],
       ),
     );

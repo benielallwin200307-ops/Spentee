@@ -386,7 +386,22 @@ async function computeRankingsForDate({ db, dateKey, uid }) {
   }
 
   // Friends leaderboard strictly preserves each friend's real globalRank
-  const friendEntries = rankedGlobal.filter((e) => friendUids.has(e.uid));
+  const rawFriendEntries = rankedGlobal.filter((e) => friendUids.has(e.uid));
+  const likeCountByUid = new Map(
+    allEntries.map((entry) => [
+      entry.uid,
+      Math.max(0, Number(entry.likeCount) || 0),
+    ])
+  );
+  const { enrichFriendEntriesWithLikes } = require('./game_likes_service');
+  const friendEntries = await enrichFriendEntriesWithLikes({
+    db,
+    game: 'connect',
+    dateKey,
+    uid,
+    friendEntries: rawFriendEntries,
+    likeCountByUid,
+  });
   const myFriendsIdx = friendEntries.findIndex((e) => e.uid === uid);
 
   return {
@@ -672,6 +687,7 @@ async function submitAttempt({
       difficulty: privPuzzle.difficulty,
       gridSize: privPuzzle.size,
       completedAtMs: nowMs,
+      likeCount: 0,
       verifiedServerSide: true,
     });
 

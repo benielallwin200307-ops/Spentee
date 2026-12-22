@@ -2,6 +2,7 @@
 
 const { ConnectServiceError } = require('./connect_service');
 const memoraService = require('./memora_service');
+const likesService = require('./game_likes_service');
 
 function extractBearerToken(req) {
   const authHeader =
@@ -114,6 +115,25 @@ function createMemoraHandler({
             db,
             uid,
             dateKey: body.dateKey,
+            nowMs,
+          });
+          break;
+        case 'likeResult':
+        case 'unlikeResult':
+        case 'toggleResultLike':
+          data = await likesService.setResultLike({
+            db,
+            game: 'memora',
+            uid,
+            resultId: body.resultId,
+            dateKey: body.dateKey,
+            targetUid: body.targetUid,
+            liked:
+              action === 'likeResult'
+                ? true
+                : action === 'unlikeResult'
+                  ? false
+                  : body.liked,
             nowMs,
           });
           break;

@@ -194,6 +194,11 @@ service cloud.firestore {
     match /memora_results/{dateKey}/entries/{entryUid} {
       allow read: if isAuthenticated();
       allow write: if false;
+
+      match /likes/{likerUid} {
+        allow read: if isAuthenticated() && request.auth.uid == likerUid;
+        allow write: if false;
+      }
     }
 
     // ─── Numix Game Collections (strictly isolated) ───
@@ -218,6 +223,11 @@ service cloud.firestore {
     match /numix_results/{dateKey}/entries/{entryUid} {
       allow read: if isAuthenticated();
       allow write: if false;
+
+      match /likes/{likerUid} {
+        allow read: if isAuthenticated() && request.auth.uid == likerUid;
+        allow write: if false;
+      }
     }
 
     // Official daily attempts (1 per user per day, server-tracked timer)
@@ -230,6 +240,11 @@ service cloud.firestore {
     match /game_results/{dateKey}/entries/{entryUid} {
       allow read: if isAuthenticated();
       allow write: if false;
+
+      match /likes/{likerUid} {
+        allow read: if isAuthenticated() && request.auth.uid == likerUid;
+        allow write: if false;
+      }
     }
 
     // Friend requests (only sender or recipient can read; server handles writes)
@@ -243,6 +258,16 @@ service cloud.firestore {
     match /game_friends/{userId}/list/{friendUid} {
       allow read: if isOwner(userId);
       allow write: if false;
+    }
+
+    // ─── Public iOS Demand Counter (strictly isolated from user accounts) ───
+    match /public_metrics/ios_demand {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /ios_demand_voters/{voterHash} {
+      allow read, write: if false;
     }
 
     // Deny all other access globally (unknown subcollections or root paths)

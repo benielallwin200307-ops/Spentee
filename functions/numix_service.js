@@ -11,6 +11,7 @@ const {
   ConnectServiceError,
   ensureUserProfile,
 } = require('./connect_service');
+const { enrichFriendEntriesWithLikes } = require('./game_likes_service');
 const {
   NUMIX_MAX_LIVES,
   validateNumixChallenge,
@@ -276,7 +277,21 @@ async function computeNumixRankings({ db, dateKey, uid }) {
     friendUids.add(doc.id);
   }
 
-  const friendEntries = rankedGlobal.filter((e) => friendUids.has(e.uid));
+  const rawFriendEntries = rankedGlobal.filter((e) => friendUids.has(e.uid));
+  const likeCountByUid = new Map(
+    allEntries.map((entry) => [
+      entry.uid,
+      Math.max(0, Number(entry.likeCount) || 0),
+    ])
+  );
+  const friendEntries = await enrichFriendEntriesWithLikes({
+    db,
+    game: 'numix',
+    dateKey,
+    uid,
+    friendEntries: rawFriendEntries,
+    likeCountByUid,
+  });
   const myFriendIdx = friendEntries.findIndex((e) => e.uid === uid);
 
   return {
@@ -654,6 +669,7 @@ async function submitAnswer({
       challengeStatus: finalStatus,
       difficulty: privChallenge.difficulty,
       completedAtMs: nowMs,
+      likeCount: 0,
       verifiedServerSide: true,
     });
 

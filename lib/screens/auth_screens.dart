@@ -23,6 +23,7 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _obscurePass = true;
   bool _isLoading = false;
   bool _isGoogleLoading = false;
+  bool _isGuestLoading = false;
 
   @override
   void dispose() {
@@ -32,7 +33,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _onLogin() async {
-    if (_isLoading || _isGoogleLoading) return;
+    if (_isLoading || _isGoogleLoading || _isGuestLoading) return;
     final email = _emailCtrl.text.trim().toLowerCase();
     final pass = _passCtrl.text;
 
@@ -95,7 +96,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _onGoogleSignIn() async {
-    if (_isLoading || _isGoogleLoading) return;
+    if (_isLoading || _isGoogleLoading || _isGuestLoading) return;
     setState(() => _isGoogleLoading = true);
     final appState = AppStateScope.of(context);
 
@@ -411,6 +412,34 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
+  Future<void> _onGuestSignIn() async {
+    if (_isLoading || _isGoogleLoading || _isGuestLoading) return;
+    setState(() => _isGuestLoading = true);
+    final appState = AppStateScope.of(context);
+
+    try {
+      final session = await AuthService.instance.performGuestSignIn();
+      await appState.setUserProfile(
+        name: session.displayName.isNotEmpty ? session.displayName : 'Guest',
+        email: '',
+        uid: session.uid,
+        isGuest: true,
+        emailVerificationPending: false,
+        onboardingCompleted: true,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const MainShell()),
+        (route) => false,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      _showError(AuthService.getErrorMessage(e));
+    } finally {
+      if (mounted) setState(() => _isGuestLoading = false);
+    }
+  }
+
   void _showError(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -450,10 +479,12 @@ class _LoginScreenState extends State<LoginScreen> {
               ],
             ),
           ),
-          child: SingleChildScrollView(
-            physics: const BouncingScrollPhysics(),
-            child: Column(
-              children: [
+          child: Stack(
+            children: [
+              SingleChildScrollView(
+                physics: const BouncingScrollPhysics(),
+                child: Column(
+                  children: [
                 // Top status bar breathing room so clock/battery don't overlap Spentee wordmark
                 SizedBox(height: mediaQuery.padding.top * 0.75),
 
@@ -686,7 +717,9 @@ class _LoginScreenState extends State<LoginScreen> {
                             color: Colors.transparent,
                             child: InkWell(
                               borderRadius: BorderRadius.circular(28),
-                              onTap: (_isLoading || _isGoogleLoading) ? null : _onLogin,
+                              onTap: (_isLoading || _isGoogleLoading || _isGuestLoading)
+                                  ? null
+                                  : _onLogin,
                               child: Center(
                                 child: _isLoading
                                     ? const SpenteeLoading.inline(
@@ -765,7 +798,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             color: Colors.transparent,
                             child: InkWell(
                               borderRadius: BorderRadius.circular(27),
-                              onTap: (_isLoading || _isGoogleLoading)
+                              onTap: (_isLoading || _isGoogleLoading || _isGuestLoading)
                                   ? null
                                   : _onGoogleSignIn,
                               child: Center(
@@ -886,9 +919,60 @@ class _LoginScreenState extends State<LoginScreen> {
               ],
             ),
           ),
-        ),
+          Positioned(
+            top: mediaQuery.padding.top + 8,
+            right: 16,
+            child: Semantics(
+              button: true,
+              label: 'Continue as guest',
+              child: TextButton(
+                key: const ValueKey('continue_as_guest_button'),
+                onPressed: (_isLoading || _isGoogleLoading || _isGuestLoading)
+                    ? null
+                    : _onGuestSignIn,
+                style: TextButton.styleFrom(
+                  backgroundColor: const Color(0xFF061E24).withValues(alpha: 0.88),
+                  foregroundColor: const Color(0xFF65FFA7),
+                  minimumSize: const Size(48, 40),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 9,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                    side: BorderSide(
+                      color: const Color(0xFF45F59A).withValues(alpha: 0.45),
+                      width: 1,
+                    ),
+                  ),
+                ),
+                child: _isGuestLoading
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            Color(0xFF65FFA7),
+                          ),
+                        ),
+                      )
+                    : const Text(
+                        'Continue as guest',
+                        style: TextStyle(
+                          color: Color(0xFF65FFA7),
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+              ),
+            ),
+          ),
+        ],
       ),
-    );
+    ),
+  ),
+);
   }
 }
 

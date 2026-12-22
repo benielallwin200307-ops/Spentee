@@ -565,7 +565,34 @@ class ConnectResultSummary {
   }
 }
 
+class ResultLikeUpdate {
+  final String resultId;
+  final String targetUid;
+  final String dateKey;
+  final int likeCount;
+  final bool likedByCurrentUser;
+
+  const ResultLikeUpdate({
+    required this.resultId,
+    required this.targetUid,
+    required this.dateKey,
+    required this.likeCount,
+    required this.likedByCurrentUser,
+  });
+
+  factory ResultLikeUpdate.fromJson(Map<String, dynamic> json) {
+    return ResultLikeUpdate(
+      resultId: (json['resultId'] ?? '').toString(),
+      targetUid: (json['targetUid'] ?? '').toString(),
+      dateKey: (json['dateKey'] ?? '').toString(),
+      likeCount: math.max(0, (json['likeCount'] as num?)?.toInt() ?? 0),
+      likedByCurrentUser: json['likedByCurrentUser'] == true,
+    );
+  }
+}
+
 class ConnectLeaderboardEntry {
+  final String resultId;
   final String uid;
   final String displayName;
   final String avatarInitial;
@@ -574,9 +601,12 @@ class ConnectLeaderboardEntry {
   final int completionTimeMs;
   final int? correctCount;
   final int? totalQuestions;
+  final int likeCount;
+  final bool likedByCurrentUser;
   final bool isCurrentUser;
 
   const ConnectLeaderboardEntry({
+    this.resultId = '',
     required this.uid,
     required this.displayName,
     required this.avatarInitial,
@@ -585,8 +615,31 @@ class ConnectLeaderboardEntry {
     required this.completionTimeMs,
     this.correctCount,
     this.totalQuestions,
+    this.likeCount = 0,
+    this.likedByCurrentUser = false,
     this.isCurrentUser = false,
   });
+
+  ConnectLeaderboardEntry copyWithLikes({
+    required int likeCount,
+    required bool likedByCurrentUser,
+    String? resultId,
+  }) {
+    return ConnectLeaderboardEntry(
+      resultId: resultId ?? this.resultId,
+      uid: uid,
+      displayName: displayName,
+      avatarInitial: avatarInitial,
+      spenteeId: spenteeId,
+      globalRank: globalRank,
+      completionTimeMs: completionTimeMs,
+      correctCount: correctCount,
+      totalQuestions: totalQuestions,
+      likeCount: math.max(0, likeCount),
+      likedByCurrentUser: isCurrentUser ? false : likedByCurrentUser,
+      isCurrentUser: isCurrentUser,
+    );
+  }
 
   factory ConnectLeaderboardEntry.fromJson(
     Map<String, dynamic> json, {
@@ -597,7 +650,10 @@ class ConnectLeaderboardEntry {
     final initial = (json['avatarInitial'] ??
             (name.isNotEmpty ? name[0].toUpperCase() : 'S'))
         .toString();
+    final isMe = json['isCurrentUser'] == true ||
+        (currentUid != null && currentUid.isNotEmpty && uid == currentUid);
     return ConnectLeaderboardEntry(
+      resultId: (json['resultId'] ?? '').toString(),
       uid: uid,
       displayName: name,
       avatarInitial: initial,
@@ -606,8 +662,9 @@ class ConnectLeaderboardEntry {
       completionTimeMs: (json['completionTimeMs'] as num?)?.toInt() ?? 0,
       correctCount: (json['correctCount'] as num?)?.toInt(),
       totalQuestions: (json['totalQuestions'] as num?)?.toInt(),
-      isCurrentUser: json['isCurrentUser'] == true ||
-          (currentUid != null && currentUid.isNotEmpty && uid == currentUid),
+      likeCount: math.max(0, (json['likeCount'] as num?)?.toInt() ?? 0),
+      likedByCurrentUser: !isMe && json['likedByCurrentUser'] == true,
+      isCurrentUser: isMe,
     );
   }
 }
@@ -777,6 +834,35 @@ class ConnectLeaderboardData {
     this.personalHistory = const [],
     this.isLocalPreview = false,
   });
+
+  ConnectLeaderboardData withUpdatedFriendLike({
+    required String targetUid,
+    required int likeCount,
+    required bool likedByCurrentUser,
+    String? resultId,
+  }) {
+    final updatedFriends = friendEntries
+        .map(
+          (entry) => entry.uid == targetUid
+              ? entry.copyWithLikes(
+                  likeCount: likeCount,
+                  likedByCurrentUser: likedByCurrentUser,
+                  resultId: resultId,
+                )
+              : entry,
+        )
+        .toList();
+    return ConnectLeaderboardData(
+      dateKey: dateKey,
+      globalEntries: globalEntries,
+      friendEntries: updatedFriends,
+      currentUserGlobalEntry: currentUserGlobalEntry,
+      friendsRank: friendsRank,
+      totalPlayers: totalPlayers,
+      personalHistory: personalHistory,
+      isLocalPreview: isLocalPreview,
+    );
+  }
 
   factory ConnectLeaderboardData.fromJson(
     Map<String, dynamic> json, {

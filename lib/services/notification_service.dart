@@ -177,6 +177,7 @@ class NotificationService {
     _useFakePluginForTesting = false;
     _initialised = false;
     _initFuture = null;
+    _scheduleQueue = Future<void>.value();
     _preventAutoInitForTesting = true;
     _canScheduleExactAlarmsForTesting = null;
     _trackedScheduled.clear();

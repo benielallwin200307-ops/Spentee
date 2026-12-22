@@ -9,10 +9,10 @@ void main() {
   group('Step 4 QA: Play Store Release Configuration & Hardening', () {
     test('AppConfig matches pubspec identity and Play Store placeholders are explicitly flagged', () {
       final pubspec = File('pubspec.yaml').readAsStringSync();
-      expect(pubspec, contains('version: 1.0.3+12'));
+      expect(pubspec, contains('version: 1.0.4+13'));
       expect(AppConfig.appName, 'Spentee');
-      expect(AppConfig.version, '1.0.3');
-      expect(AppConfig.buildNumber, '12');
+      expect(AppConfig.version, '1.0.4');
+      expect(AppConfig.buildNumber, '13');
       expect(
         pubspec.contains('Spentee Neon Swoosh Logo'),
         isFalse,

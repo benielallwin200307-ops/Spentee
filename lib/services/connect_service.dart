@@ -642,6 +642,24 @@ class ConnectService {
           statusCode: 400,
         );
 
+      case 'likeResult':
+      case 'unlikeResult':
+      case 'toggleResultLike':
+        final targetUid = (body['targetUid'] ?? '').toString().trim();
+        if (targetUid.isEmpty || targetUid == uid) {
+          throw const ConnectApiException(
+            code: 'self_like_not_allowed',
+            message: 'You cannot like your own result.',
+            statusCode: 400,
+          );
+        }
+        throw const ConnectApiException(
+          code: 'preview_unsupported',
+          message:
+              'Friends likes require live Firebase Cloud Functions deployment.',
+          statusCode: 400,
+        );
+
       default:
         return {};
     }
@@ -777,6 +795,30 @@ class ConnectService {
       if (Firebase.apps.isEmpty && isLocalPreviewActive) 'uid': uid,
     });
     return ConnectLeaderboardData.fromJson(data, currentUid: uid);
+  }
+
+  Future<ResultLikeUpdate> toggleFriendResultLike({
+    required String uid,
+    required String targetUid,
+    required String dateKey,
+    required bool liked,
+    String? resultId,
+  }) async {
+    if (targetUid.trim().isEmpty || targetUid.trim() == uid) {
+      throw const ConnectApiException(
+        code: 'self_like_not_allowed',
+        message: 'You cannot like your own result.',
+        statusCode: 400,
+      );
+    }
+    final data = await _callBackend('toggleResultLike', {
+      if (resultId != null && resultId.isNotEmpty) 'resultId': resultId,
+      'targetUid': targetUid,
+      'dateKey': dateKey,
+      'liked': liked,
+      if (Firebase.apps.isEmpty && isLocalPreviewActive) 'uid': uid,
+    });
+    return ResultLikeUpdate.fromJson(data);
   }
 
   Future<Map<String, dynamic>> lookupSpenteeId({

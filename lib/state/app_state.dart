@@ -23,6 +23,67 @@ import '../utils/amount_validation.dart';
 import '../utils/app_currency.dart';
 import '../utils/storage_directory_resolver.dart';
 
+/// Immutable snapshot of a guest session's data taken before signing into
+/// another existing account, enabling safe, duplicate-free merging.
+class GuestDataSnapshot {
+  final String guestUid;
+  final List<Transaction> transactions;
+  final List<Budget> budgets;
+  final List<SavingsGoal> savingsGoals;
+  final List<LentBorrowedRecord> debts;
+  final List<CategoryItem> customCategories;
+  final double openingBalance;
+  final DateTime? openingBalanceUpdatedAt;
+  final bool creditCardEnabled;
+
+  const GuestDataSnapshot({
+    required this.guestUid,
+    required this.transactions,
+    required this.budgets,
+    required this.savingsGoals,
+    required this.debts,
+    required this.customCategories,
+    required this.openingBalance,
+    this.openingBalanceUpdatedAt,
+    this.creditCardEnabled = false,
+  });
+
+  bool get hasData =>
+      transactions.isNotEmpty ||
+      budgets.isNotEmpty ||
+      savingsGoals.isNotEmpty ||
+      debts.isNotEmpty ||
+      customCategories.isNotEmpty ||
+      openingBalance != 0;
+}
+
+/// Counts of items newly merged from a guest snapshot into an existing account.
+class GuestMergeSummary {
+  final int transactionsMerged;
+  final int budgetsMerged;
+  final int goalsMerged;
+  final int debtsMerged;
+  final int categoriesMerged;
+  final bool openingBalanceAdopted;
+
+  const GuestMergeSummary({
+    this.transactionsMerged = 0,
+    this.budgetsMerged = 0,
+    this.goalsMerged = 0,
+    this.debtsMerged = 0,
+    this.categoriesMerged = 0,
+    this.openingBalanceAdopted = false,
+  });
+
+  int get totalMerged =>
+      transactionsMerged +
+      budgetsMerged +
+      goalsMerged +
+      debtsMerged +
+      categoriesMerged +
+      (openingBalanceAdopted ? 1 : 0);
+}
+
 /// Central state manager with persistent user profile and theme preferences.
 class AppState extends ChangeNotifier {
   DateTime Function()? _customNowProvider;
@@ -185,6 +246,15 @@ class AppState extends ChangeNotifier {
 
   bool _isAuthenticated = false;
   bool get isAuthenticated => _isAuthenticated;
+
+  bool _isGuest = false;
+  bool get isGuest {
+    final fbUser = AuthService.instance.currentUser;
+    if (fbUser != null && _userUid.isNotEmpty && _userUid == fbUser.uid) {
+      return fbUser.isAnonymous;
+    }
+    return _isGuest;
+  }
 
   // Single unified Spentee theme (Neon Mint & Teal-Navy)
   String _selectedMascot = 'default';
@@ -392,6 +462,7 @@ class AppState extends ChangeNotifier {
           debugPrint('Notification cancel error on auth sign-out: $e');
         }
         _isAuthenticated = false;
+        _isGuest = false;
         _requiresEmailVerification = false;
         _userUid = '';
         _userName = 'User';
@@ -421,6 +492,7 @@ class AppState extends ChangeNotifier {
           _saveUserPrefsToProfile(prevUid);
         }
         _isAuthenticated = true;
+        _isGuest = user.isAnonymous;
         _requiresEmailVerification =
             AuthService.shouldEnforceVerificationForUser(user);
         _userUid = user.uid;
@@ -428,7 +500,14 @@ class AppState extends ChangeNotifier {
         if (user.displayName != null && user.displayName!.isNotEmpty) {
           _userName = user.displayName!;
         } else if (isDifferentUser) {
-          _userName = 'Spentee User';
+          final savedName = (_userProfiles[user.uid] is Map)
+              ? _userProfiles[user.uid]['userName']?.toString()
+              : null;
+          if (savedName != null && savedName.trim().isNotEmpty) {
+            _userName = savedName.trim();
+          } else {
+            _userName = user.isAnonymous ? 'Guest' : 'Spentee User';
+          }
         }
         if (_userProfiles.containsKey(user.uid) &&
             _userProfiles[user.uid]['selectedMascot'] != null) {
@@ -525,7 +604,7 @@ class AppState extends ChangeNotifier {
   }
 
   /// Initialize Firestore sync: set up callbacks and start real-time listeners.
-  void _initSync() {
+  Future<void> _initSync({bool awaitMigration = false}) async {
     if (_userUid.isEmpty ||
         _userUid.startsWith('local_') ||
         requiresEmailVerification) {
@@ -934,7 +1013,11 @@ class AppState extends ChangeNotifier {
     };
 
     // Perform first-time migration then start listening
-    _performMigrationAndListen();
+    if (awaitMigration) {
+      await _performMigrationAndListen();
+    } else {
+      _performMigrationAndListen();
+    }
   }
 
   Future<void> _performMigrationAndListen() async {
@@ -1053,8 +1136,10 @@ class AppState extends ChangeNotifier {
     required String email,
     String gender = 'default',
     String? uid,
+    bool? isGuest,
     bool emailVerificationPending = false,
     bool? onboardingCompleted,
+    bool awaitSyncMigration = false,
   }) async {
     final bool verificationPending =
         emailVerificationPending ||
@@ -1069,6 +1154,11 @@ class AppState extends ChangeNotifier {
     _selectedMascot = gender;
     final String previousUid = _userUid;
     final targetUid = uid ?? _userUid;
+    final fbUser = AuthService.instance.currentUser;
+    _isGuest = isGuest ??
+        (fbUser != null && targetUid.isNotEmpty && fbUser.uid == targetUid
+            ? fbUser.isAnonymous
+            : false);
     final bool isSwitchingUser = targetUid.isNotEmpty && targetUid != previousUid;
     if (isSwitchingUser && previousUid.isNotEmpty) {
       _saveUserPrefsToProfile(previousUid);
@@ -1098,6 +1188,7 @@ class AppState extends ChangeNotifier {
           : <String, dynamic>{};
       existing['userName'] = name;
       existing['userEmail'] = email;
+      existing['isGuest'] = _isGuest;
       existing['selectedMascot'] = gender;
       existing['userGender'] = gender;
       if (_hasCompletedOnboarding) {
@@ -1122,8 +1213,252 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     await saveToStorage();
     if (!verificationPending) {
-      _initSync();
+      await _initSync(awaitMigration: awaitSyncMigration);
     }
+  }
+
+  /// Finalizes upgrading an anonymous guest user on the same Firebase UID after
+  /// linking Email/Password or Google credentials.
+  Future<void> completeGuestUpgrade({
+    required String name,
+    required String email,
+    required String uid,
+    bool emailVerificationPending = false,
+  }) async {
+    _isGuest = false;
+    await setUserProfile(
+      name: name,
+      email: email,
+      uid: uid,
+      isGuest: false,
+      emailVerificationPending: emailVerificationPending,
+      onboardingCompleted: true,
+    );
+    SyncService.instance.resetMigration();
+    if (!emailVerificationPending) {
+      await _initSync();
+    }
+  }
+
+  /// Captures an immutable snapshot of the current guest's records before
+  /// signing into another account.
+  GuestDataSnapshot captureGuestDataSnapshot() {
+    return GuestDataSnapshot(
+      guestUid: _userUid,
+      transactions: _transactions
+          .where((t) => !t.isDeleted)
+          .map((t) => t.copyWith())
+          .toList(),
+      budgets: _budgets
+          .where((b) => !b.isDeleted)
+          .map((b) => b.copyWith())
+          .toList(),
+      savingsGoals: _savingsGoals
+          .where((g) => !g.isDeleted)
+          .map((g) => g.copyWith())
+          .toList(),
+      debts: _debts
+          .where((d) => !d.isDeleted)
+          .map((d) => d.copyWith(repayments: List.from(d.repayments)))
+          .toList(),
+      customCategories: _customCategories
+          .where((c) => c.isCustom && !c.isDeleted)
+          .map((c) => c.copyWith())
+          .toList(),
+      openingBalance: _openingBalance,
+      openingBalanceUpdatedAt: _openingBalanceUpdatedAt,
+      creditCardEnabled: _creditCardEnabled,
+    );
+  }
+
+  /// Safely merges [guest] data into the currently active authenticated user
+  /// account without duplicating records or overwriting newer existing data.
+  Future<GuestMergeSummary> mergeGuestDataIntoCurrentAccount(
+    GuestDataSnapshot guest,
+  ) async {
+    if (!guest.hasData || _userUid.isEmpty || _userUid == guest.guestUid) {
+      return const GuestMergeSummary();
+    }
+
+    int txAdded = 0;
+    int budgetAdded = 0;
+    int goalAdded = 0;
+    int debtAdded = 0;
+    int catAdded = 0;
+    bool balanceAdopted = false;
+    final bool canSyncCloud =
+        !_userUid.startsWith('local_') && !requiresEmailVerification;
+    final now = _nowProvider();
+
+    // 1. Custom categories (deduped by ID and normalized name+type)
+    for (final gCat in guest.customCategories) {
+      final normName = gCat.name.trim().toLowerCase();
+      final existsById = _customCategories.any((c) => c.id == gCat.id);
+      final existsByNameType = _customCategories.any(
+        (c) =>
+            !c.isDeleted &&
+            c.isExpense == gCat.isExpense &&
+            c.name.trim().toLowerCase() == normName,
+      );
+      if (!existsById && !existsByNameType) {
+        final ownedCat = gCat.copyWith(userId: _userUid, updatedAt: now);
+        _customCategories.add(ownedCat);
+        catAdded++;
+        if (canSyncCloud) {
+          await SyncService.instance.syncCategory(ownedCat);
+        }
+      }
+    }
+
+    // 2. Budgets (deduped by ID and (category, year, month))
+    for (final gBudget in guest.budgets) {
+      final existsById = _budgets.any((b) => b.id == gBudget.id);
+      if (existsById) continue;
+      final collisionIdx = _budgets.indexWhere(
+        (b) =>
+            !b.isDeleted &&
+            b.year == gBudget.year &&
+            b.month == gBudget.month &&
+            Budget.normalizeCategory(b.category) ==
+                Budget.normalizeCategory(gBudget.category),
+      );
+      if (collisionIdx >= 0) {
+        final existingBudget = _budgets[collisionIdx];
+        final sum = existingBudget.limitAmount + gBudget.limitAmount;
+        final safeLimit = sum > AmountValidation.maxAmount
+            ? AmountValidation.maxAmount
+            : sum;
+        final merged = existingBudget.copyWith(
+          limitAmount: safeLimit,
+          updatedAt: now,
+        );
+        _budgets[collisionIdx] = merged;
+        if (canSyncCloud) {
+          await SyncService.instance.syncBudget(merged);
+        }
+      } else {
+        final addedBudget = gBudget.copyWith(updatedAt: now);
+        _budgets.add(addedBudget);
+        _initializedBudgetMonths.add(
+          Budget.monthKey(addedBudget.year, addedBudget.month),
+        );
+        budgetAdded++;
+        if (canSyncCloud) {
+          await SyncService.instance.syncBudget(addedBudget);
+        }
+      }
+    }
+    _deduplicateBudgets();
+
+    // 3. Debts & repayments (union repayments by ID)
+    for (final gDebt in guest.debts) {
+      final existingIdx = _debts.indexWhere((d) => d.id == gDebt.id);
+      if (existingIdx >= 0) {
+        final existingDebt = _debts[existingIdx];
+        final repMap = <String, RepaymentRecord>{};
+        for (final r in existingDebt.repayments) {
+          repMap[r.id] = r;
+        }
+        for (final r in gDebt.repayments) {
+          repMap.putIfAbsent(r.id, () => r);
+        }
+        final mergedReps = repMap.values.toList()
+          ..sort((a, b) => b.date.compareTo(a.date));
+        final mergedDebt = existingDebt.copyWith(
+          repayments: mergedReps,
+          updatedAt: now,
+        );
+        _debts[existingIdx] = mergedDebt;
+        if (canSyncCloud) {
+          await SyncService.instance.syncDebt(mergedDebt);
+        }
+      } else {
+        final addedDebt = gDebt.copyWith(updatedAt: now);
+        _debts.add(addedDebt);
+        debtAdded++;
+        final debtTx = _buildDebtTransaction(addedDebt);
+        if (_transactions.indexWhere((t) => t.id == debtTx.id) == -1) {
+          _transactions.add(debtTx);
+        }
+        for (final r in addedDebt.repayments) {
+          final repTx = _buildRepaymentTransaction(
+            debt: addedDebt,
+            repayment: r,
+          );
+          if (_transactions.indexWhere((t) => t.id == repTx.id) == -1) {
+            _transactions.add(repTx);
+          }
+        }
+        if (canSyncCloud) {
+          await SyncService.instance.syncDebt(addedDebt);
+        }
+      }
+    }
+
+    // 4. Transactions (skip debt synthetics handled above; dedup strictly by ID)
+    for (final gTx in guest.transactions) {
+      if (gTx.id.startsWith('tx_debt_') || gTx.id.startsWith('tx_rep_')) {
+        continue;
+      }
+      if (_transactions.indexWhere((t) => t.id == gTx.id) != -1) {
+        continue;
+      }
+      final addedTx = gTx.copyWith(updatedAt: now);
+      _transactions.add(addedTx);
+      txAdded++;
+      if (canSyncCloud) {
+        await SyncService.instance.syncTransaction(addedTx);
+      }
+    }
+    _transactions.sort((a, b) => b.date.compareTo(a.date));
+
+    // 5. Savings Goals (dedup strictly by ID)
+    for (final gGoal in guest.savingsGoals) {
+      if (_savingsGoals.indexWhere((g) => g.id == gGoal.id) != -1) {
+        continue;
+      }
+      final addedGoal = gGoal.copyWith(updatedAt: now);
+      _savingsGoals.add(addedGoal);
+      goalAdded++;
+      if (canSyncCloud) {
+        await SyncService.instance.syncSavingsGoal(addedGoal);
+      }
+    }
+
+    // 6. Opening balance (preserve existing target opening balance if already set)
+    if (_openingBalance == 0.0 &&
+        _openingBalanceUpdatedAt == null &&
+        guest.openingBalance != 0.0) {
+      _openingBalance = guest.openingBalance;
+      _openingBalanceUpdatedAt = guest.openingBalanceUpdatedAt ?? now;
+      balanceAdopted = true;
+    }
+    if (guest.creditCardEnabled && !_creditCardEnabled) {
+      _creditCardEnabled = true;
+      _creditCardEnabledUpdatedAt = now;
+    }
+
+    _recalculateBalance();
+    await ensureMonthlyBudgetsInitialized();
+    await saveTransactionsToStorage();
+    await saveBudgetsToStorage();
+    await saveBudgetCyclesToStorage();
+    await saveSavingsGoalsToStorage();
+    await saveDebtsToStorage();
+    await saveCategoriesToStorage();
+    await saveToStorage();
+    refreshRoast();
+    rescheduleNotifications();
+    notifyListeners();
+
+    return GuestMergeSummary(
+      transactionsMerged: txAdded,
+      budgetsMerged: budgetAdded,
+      goalsMerged: goalAdded,
+      debtsMerged: debtAdded,
+      categoriesMerged: catAdded,
+      openingBalanceAdopted: balanceAdopted,
+    );
   }
 
   Future<void> updateUserName(String newName) async {
@@ -1167,6 +1502,7 @@ class AppState extends ChangeNotifier {
       debugPrint('Sign out error: $e');
     }
     _isAuthenticated = false;
+    _isGuest = false;
     _requiresEmailVerification = false;
     _userUid = '';
     _userName = 'User';
@@ -1244,6 +1580,7 @@ class AppState extends ChangeNotifier {
 
     // Reset in-memory state completely
     _isAuthenticated = false;
+    _isGuest = false;
     _requiresEmailVerification = false;
     _userUid = '';
     _userName = 'User';
@@ -1375,6 +1712,7 @@ class AppState extends ChangeNotifier {
         'notifications': _notifications,
         'notificationTime': _notificationTime,
         'isAuthenticated': _isAuthenticated,
+        'isGuest': _isGuest,
         'userUid': _userUid,
         'userProfiles': _userProfiles,
         'recentRoastIds': _recentRoastIds,
@@ -1560,10 +1898,14 @@ class AppState extends ChangeNotifier {
       })();
       if (currentUser != null) {
         _isAuthenticated = true;
+        _isGuest = currentUser.isAnonymous;
         _userUid = currentUser.uid;
         _userEmail = currentUser.email ?? _userEmail;
         if (currentUser.displayName != null && currentUser.displayName!.isNotEmpty) {
           _userName = currentUser.displayName!;
+        } else if (currentUser.isAnonymous &&
+            (_userName.isEmpty || _userName == 'Alex')) {
+          _userName = 'Guest';
         }
         if (_userProfiles.containsKey(currentUser.uid) &&
             _userProfiles[currentUser.uid]['selectedMascot'] != null) {
@@ -1580,6 +1922,9 @@ class AppState extends ChangeNotifier {
           (data['userUid'] as String).isNotEmpty) {
         _isAuthenticated = true;
         _userUid = data['userUid'] as String;
+        _isGuest = (data['isGuest'] == true) ||
+            (_userProfiles[_userUid] is Map &&
+                _userProfiles[_userUid]['isGuest'] == true);
         if (_userProfiles.containsKey(_userUid) &&
             _userProfiles[_userUid]['selectedMascot'] != null) {
           _selectedMascot = _userProfiles[_userUid]['selectedMascot'];

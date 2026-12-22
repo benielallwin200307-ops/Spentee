@@ -30,6 +30,7 @@ class _MemoraLeaderboardScreenState extends State<MemoraLeaderboardScreen> {
   bool _loading = true;
   String? _error;
   MemoraLeaderboardData? _board;
+  final Set<String> _likingUids = <String>{};
 
   @override
   void initState() {
@@ -60,6 +61,78 @@ class _MemoraLeaderboardScreenState extends State<MemoraLeaderboardScreen> {
             ? e.message
             : 'Unable to load Memora leaderboard.';
       });
+    }
+  }
+
+  Future<void> _toggleFriendLike(MemoraLeaderboardEntry entry) async {
+    final board = _board;
+    if (board == null || entry.isCurrentUser || entry.uid == widget.uid) return;
+    if (_likingUids.contains(entry.uid)) return;
+
+    final prevLiked = entry.likedByCurrentUser;
+    final prevCount = entry.likeCount;
+    final nextLiked = !prevLiked;
+    final optimisticCount =
+        nextLiked ? prevCount + 1 : (prevCount > 0 ? prevCount - 1 : 0);
+
+    setState(() {
+      _likingUids.add(entry.uid);
+      _board = board.withUpdatedFriendLike(
+        targetUid: entry.uid,
+        likeCount: optimisticCount,
+        likedByCurrentUser: nextLiked,
+      );
+    });
+
+    try {
+      final res = await MemoraService.instance.toggleFriendResultLike(
+        uid: widget.uid,
+        targetUid: entry.uid,
+        dateKey: board.dateKey,
+        liked: nextLiked,
+        resultId: entry.resultId.isNotEmpty ? entry.resultId : null,
+      );
+      if (!mounted) return;
+      setState(() {
+        _likingUids.remove(entry.uid);
+        _board = _board?.withUpdatedFriendLike(
+          targetUid: entry.uid,
+          likeCount: res.likeCount,
+          likedByCurrentUser: res.likedByCurrentUser,
+          resultId: res.resultId,
+        );
+      });
+    } catch (e) {
+      if (!mounted) return;
+      if (e is ConnectApiException && e.code == 'already_liked') {
+        setState(() {
+          _likingUids.remove(entry.uid);
+          _board = _board?.withUpdatedFriendLike(
+            targetUid: entry.uid,
+            likeCount: prevCount > 0 ? prevCount : 1,
+            likedByCurrentUser: true,
+          );
+        });
+        _load();
+        return;
+      }
+      setState(() {
+        _likingUids.remove(entry.uid);
+        _board = _board?.withUpdatedFriendLike(
+          targetUid: entry.uid,
+          likeCount: prevCount,
+          likedByCurrentUser: prevLiked,
+        );
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            e is ConnectApiException ? e.message : 'Unable to update like.',
+          ),
+          backgroundColor: AppTheme.accentPink,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     }
   }
 
@@ -184,7 +257,11 @@ class _MemoraLeaderboardScreenState extends State<MemoraLeaderboardScreen> {
                               ],
                             ),
                           )
-                        : _buildTabContent(),
+                        : RefreshIndicator(
+                          color: AppTheme.primaryMint,
+                          onRefresh: _load,
+                          child: _buildTabContent(),
+                        ),
               ),
             ],
           ),
@@ -199,21 +276,29 @@ class _MemoraLeaderboardScreenState extends State<MemoraLeaderboardScreen> {
 
     if (_tabIndex == 0 || _tabIndex == 1) {
       final list = _tabIndex == 0 ? board.globalEntries : board.friendEntries;
+      final isFriendsTab = _tabIndex == 1;
       if (list.isEmpty) {
-        return Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(
-              _tabIndex == 0
-                  ? 'No Memora completions recorded yet today.'
-                  : 'None of your friends have completed today’s Memora yet.',
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: AppTheme.textGrey, fontSize: 14),
+        return ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(24),
+          children: [
+            const SizedBox(height: 60),
+            Center(
+              child: Text(
+                _tabIndex == 0
+                    ? 'No Memora completions recorded yet today.'
+                    : 'None of your friends have completed today’s Memora yet.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: AppTheme.textGrey, fontSize: 14),
+              ),
             ),
-          ),
+          ],
         );
       }
       return ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: BouncingScrollPhysics(),
+        ),
         padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
         itemCount: list.length,
         itemBuilder: (_, idx) {
@@ -306,6 +391,18 @@ class _MemoraLeaderboardScreenState extends State<MemoraLeaderboardScreen> {
                     ),
                   ],
                 ),
+                if (isFriendsTab) ...[
+                  if (!e.isCurrentUser || e.likeCount > 0)
+                    const SizedBox(width: 8),
+                  FriendResultLikeButton(
+                    targetUid: e.uid,
+                    likeCount: e.likeCount,
+                    liked: e.likedByCurrentUser,
+                    isCurrentUser: e.isCurrentUser,
+                    busy: _likingUids.contains(e.uid),
+                    onTap: () => _toggleFriendLike(e),
+                  ),
+                ],
               ],
             ),
           );

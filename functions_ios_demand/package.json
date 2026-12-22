@@ -1,0 +1,15 @@
+{
+  "name": "spentee-ios-demand-functions",
+  "description": "Isolated Firebase Cloud Functions codebase for the public Spentee iOS Demand Counter.",
+  "engines": {
+    "node": "22"
+  },
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test test/ios_demand.test.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.1",
+    "firebase-functions": "^6.2.0"
+  }
+}

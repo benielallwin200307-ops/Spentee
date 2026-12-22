@@ -10,10 +10,12 @@ import '../utils/app_currency.dart';
 import 'about_screen.dart';
 import 'budget_management_screen.dart';
 import 'category_management_screen.dart';
+import 'email_verification_screen.dart';
 import 'help_support_screen.dart';
 import 'lent_borrowed_screen.dart';
 import 'reminders_screen.dart';
 import 'splash_screen.dart';
+import '../widgets/legal_dialogs.dart';
 import '../widgets/spentee_loading.dart';
 
 /// Screen 15 — Spentee Profile & Preferences Screen
@@ -215,23 +217,59 @@ class ProfileScreen extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              appState.userName.isNotEmpty
-                                  ? appState.userName
-                                  : 'Spentee User',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 19,
-                                fontWeight: FontWeight.w800,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    appState.userName.isNotEmpty
+                                        ? appState.userName
+                                        : (appState.isGuest
+                                            ? 'Guest'
+                                            : 'Spentee User'),
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 19,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                if (appState.isGuest) ...[
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    key: const ValueKey('guest_account_badge'),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF0A2E33),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: const Color(0xFF00E5FF)
+                                            .withValues(alpha: 0.45),
+                                      ),
+                                    ),
+                                    child: const Text(
+                                      'Guest account',
+                                      style: TextStyle(
+                                        color: Color(0xFF7CEEFF),
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              appState.userEmail.isNotEmpty
-                                  ? appState.userEmail
-                                  : 'Email not linked',
+                              appState.isGuest
+                                  ? 'Guest session • Local & temporary device access'
+                                  : (appState.userEmail.isNotEmpty
+                                      ? appState.userEmail
+                                      : 'Email not linked'),
                               style: const TextStyle(
                                 color: Color(0xFF7E9DA9),
                                 fontSize: 13,
@@ -251,6 +289,15 @@ class ProfileScreen extends StatelessWidget {
                   ),
                 ),
               ),
+
+              if (appState.isGuest) ...[
+                const SizedBox(height: 14),
+                _GuestAccountCard(
+                  onCreateAccount: () =>
+                      _showCreateAccountForGuestSheet(context, appState),
+                  onSignIn: () => _showSignInFromGuestSheet(context, appState),
+                ),
+              ],
 
               const SizedBox(height: 24),
 
@@ -943,9 +990,11 @@ class ProfileScreen extends StatelessWidget {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        appState.userEmail.isNotEmpty
-                            ? appState.userEmail
-                            : 'Email not linked',
+                        appState.isGuest
+                            ? 'Guest account (create an account to link email)'
+                            : (appState.userEmail.isNotEmpty
+                                ? appState.userEmail
+                                : 'Email not linked'),
                         style: const TextStyle(
                           color: Color(0xFF829FA8),
                           fontSize: 14,
@@ -1256,18 +1305,21 @@ class ProfileScreen extends StatelessWidget {
 
   // --- LOGOUT CONFIRMATION ---
   void _confirmLogout(BuildContext context, AppState appState) {
+    final isGuest = appState.isGuest;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF091C24),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text(
-          'Log Out of Spentee?',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+        title: Text(
+          isGuest ? 'End Guest Session?' : 'Log Out of Spentee?',
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
         ),
-        content: const Text(
-          'Are you sure you want to log out? Your recorded transactions and financial budgets will remain safely stored on this device.',
-          style: TextStyle(color: Color(0xFF88A8B6), fontSize: 13, height: 1.4),
+        content: Text(
+          isGuest
+              ? 'You are using a Guest account. Logging out without creating an account means you will not be able to recover this guest session later.'
+              : 'Are you sure you want to log out? Your recorded transactions and financial budgets will remain safely stored on this device.',
+          style: const TextStyle(color: Color(0xFF88A8B6), fontSize: 13, height: 1.4),
         ),
         actions: [
           TextButton(
@@ -1277,6 +1329,20 @@ class ProfileScreen extends StatelessWidget {
               style: TextStyle(color: Color(0xFF88A8B6)),
             ),
           ),
+          if (isGuest)
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _showCreateAccountForGuestSheet(context, appState);
+              },
+              child: const Text(
+                'Create account',
+                style: TextStyle(
+                  color: AppTheme.primaryMint,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
           ElevatedButton(
             onPressed: () async {
               Navigator.pop(ctx);
@@ -1583,6 +1649,1087 @@ class ProfileScreen extends StatelessWidget {
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
             child: const Text('Retry', style: TextStyle(fontWeight: FontWeight.w800)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // --- GUEST UPGRADE: CREATE ACCOUNT (LINK EMAIL OR GOOGLE) ---
+  void _showCreateAccountForGuestSheet(
+    BuildContext parentContext,
+    AppState appState,
+  ) {
+    final initialName = (appState.userName == 'Guest' ||
+            appState.userName == 'Alex' ||
+            appState.userName.trim().isEmpty)
+        ? ''
+        : appState.userName;
+    final nameCtrl = TextEditingController(text: initialName);
+    final emailCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    bool obscurePass = true;
+    bool acceptedTerms = false;
+    bool busy = false;
+    String? inlineError;
+
+    showModalBottomSheet<void>(
+      context: parentContext,
+      backgroundColor: const Color(0xFF0A181D),
+      barrierColor: Colors.black.withValues(alpha: 0.75),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            Future<void> submitEmailLink() async {
+              if (busy) return;
+              final name = nameCtrl.text.trim();
+              final email = emailCtrl.text.trim().toLowerCase();
+              final pass = passCtrl.text;
+
+              if (name.isEmpty) {
+                setModalState(() => inlineError = 'Please enter your full name.');
+                return;
+              }
+              final emailRegex = RegExp(r'^[\w\.-]+@[\w\.-]+\.\w{2,}$');
+              if (email.isEmpty || !emailRegex.hasMatch(email)) {
+                setModalState(
+                  () => inlineError = 'Please enter a valid email address.',
+                );
+                return;
+              }
+              final passErr = AuthService.validateSignUpPassword(pass);
+              if (passErr != null) {
+                setModalState(() => inlineError = passErr);
+                return;
+              }
+              if (!acceptedTerms) {
+                setModalState(
+                  () => inlineError =
+                      'Please agree to the Terms of Service and Privacy Policy.',
+                );
+                return;
+              }
+
+              setModalState(() {
+                busy = true;
+                inlineError = null;
+              });
+
+              try {
+                final session = await AuthService.instance
+                    .performGuestLinkWithEmail(
+                  email: email,
+                  password: pass,
+                  fullName: name,
+                );
+                await appState.completeGuestUpgrade(
+                  name: session.displayName,
+                  email: session.email,
+                  uid: session.uid,
+                  emailVerificationPending: session.emailVerificationPending,
+                );
+                if (!sheetCtx.mounted) return;
+                Navigator.pop(sheetCtx);
+                if (!parentContext.mounted) return;
+                if (session.emailVerificationPending) {
+                  final initialFailed =
+                      AuthService.instance.lastInitialVerificationEmailFailed;
+                  Navigator.of(parentContext).pushAndRemoveUntil(
+                    MaterialPageRoute(
+                      builder: (_) => EmailVerificationScreen(
+                        initialSendFailed: initialFailed,
+                        initialCooldownSeconds: initialFailed ? 0 : 30,
+                      ),
+                    ),
+                    (route) => false,
+                  );
+                } else {
+                  ScaffoldMessenger.of(parentContext).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'Account created! Your guest data is now saved to your account.',
+                      ),
+                      backgroundColor: Color(0xFF092E27),
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                }
+              } on FirebaseAuthException catch (e) {
+                if (e.code == 'email-already-in-use' ||
+                    e.code == 'credential-already-in-use') {
+                  if (!sheetCtx.mounted) return;
+                  Navigator.pop(sheetCtx);
+                  if (!parentContext.mounted) return;
+                  await _showExistingAccountConflictDialog(
+                    parentContext: parentContext,
+                    appState: appState,
+                    accountLabel: email,
+                    signInAction: () => AuthService.instance
+                        .performSignInWithEmail(email: email, password: pass),
+                  );
+                  return;
+                }
+                setModalState(() {
+                  busy = false;
+                  inlineError = AuthService.getErrorMessage(e);
+                });
+              } catch (e) {
+                setModalState(() {
+                  busy = false;
+                  inlineError = AuthService.getErrorMessage(e);
+                });
+              }
+            }
+
+            Future<void> submitGoogleLink() async {
+              if (busy) return;
+              if (!acceptedTerms) {
+                setModalState(
+                  () => inlineError =
+                      'Please agree to the Terms of Service and Privacy Policy.',
+                );
+                return;
+              }
+              setModalState(() {
+                busy = true;
+                inlineError = null;
+              });
+              try {
+                final res =
+                    await AuthService.instance.performGuestLinkWithGoogle();
+                if (res == null) {
+                  if (sheetCtx.mounted) {
+                    setModalState(() => busy = false);
+                  }
+                  return;
+                }
+                if (res.hasConflict) {
+                  if (!sheetCtx.mounted) return;
+                  Navigator.pop(sheetCtx);
+                  if (!parentContext.mounted) return;
+                  await _showExistingAccountConflictDialog(
+                    parentContext: parentContext,
+                    appState: appState,
+                    accountLabel:
+                        res.conflictEmail ?? 'this Google account',
+                    signInAction: () => AuthService.instance
+                        .performResolveGoogleConflictSignIn(res),
+                  );
+                  return;
+                }
+                final linked = res.linkedSession ??
+                    AuthSessionResult.fromFirebaseUser(
+                      AuthService.instance.currentUser!,
+                      fallbackName: nameCtrl.text.trim(),
+                    );
+                await appState.completeGuestUpgrade(
+                  name: linked.displayName,
+                  email: linked.email,
+                  uid: linked.uid,
+                  emailVerificationPending: linked.emailVerificationPending,
+                );
+                if (!sheetCtx.mounted) return;
+                Navigator.pop(sheetCtx);
+                if (!parentContext.mounted) return;
+                ScaffoldMessenger.of(parentContext).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Google account linked! Your guest data stays safely on your account.',
+                    ),
+                    backgroundColor: Color(0xFF092E27),
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+              } catch (e) {
+                setModalState(() {
+                  busy = false;
+                  inlineError = AuthService.getErrorMessage(e);
+                });
+              }
+            }
+
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 14,
+                bottom: MediaQuery.of(sheetCtx).viewInsets.bottom + 24,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1E3842),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Create Account',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Keep your current guest data and access it across devices.',
+                      style: TextStyle(
+                        color: Color(0xFF88A8B6),
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      key: const ValueKey('guest_link_name_field'),
+                      controller: nameCtrl,
+                      style: const TextStyle(color: Colors.white, fontSize: 15),
+                      decoration: InputDecoration(
+                        hintText: 'Full name',
+                        hintStyle: const TextStyle(color: Color(0xFF5C7885)),
+                        prefixIcon: const Icon(
+                          Icons.person_outline_rounded,
+                          color: AppTheme.primaryMint,
+                          size: 20,
+                        ),
+                        filled: true,
+                        fillColor: const Color(0xFF061418),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide:
+                              const BorderSide(color: Color(0xFF143540)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      key: const ValueKey('guest_link_email_field'),
+                      controller: emailCtrl,
+                      keyboardType: TextInputType.emailAddress,
+                      autocorrect: false,
+                      style: const TextStyle(color: Colors.white, fontSize: 15),
+                      decoration: InputDecoration(
+                        hintText: 'Email address',
+                        hintStyle: const TextStyle(color: Color(0xFF5C7885)),
+                        prefixIcon: const Icon(
+                          Icons.mail_outline_rounded,
+                          color: AppTheme.primaryMint,
+                          size: 20,
+                        ),
+                        filled: true,
+                        fillColor: const Color(0xFF061418),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide:
+                              const BorderSide(color: Color(0xFF143540)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      key: const ValueKey('guest_link_password_field'),
+                      controller: passCtrl,
+                      obscureText: obscurePass,
+                      autocorrect: false,
+                      style: const TextStyle(color: Colors.white, fontSize: 15),
+                      decoration: InputDecoration(
+                        hintText: 'Password (8+ chars, letters & numbers)',
+                        hintStyle: const TextStyle(
+                          color: Color(0xFF5C7885),
+                          fontSize: 13.5,
+                        ),
+                        prefixIcon: const Icon(
+                          Icons.lock_outline_rounded,
+                          color: AppTheme.primaryMint,
+                          size: 20,
+                        ),
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            obscurePass
+                                ? Icons.visibility_off_outlined
+                                : Icons.visibility_outlined,
+                            color: const Color(0xFF88A0A8),
+                            size: 20,
+                          ),
+                          onPressed: () =>
+                              setModalState(() => obscurePass = !obscurePass),
+                        ),
+                        filled: true,
+                        fillColor: const Color(0xFF061418),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide:
+                              const BorderSide(color: Color(0xFF143540)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        SizedBox(
+                          width: 24,
+                          height: 24,
+                          child: Checkbox(
+                            key: const ValueKey('guest_link_terms_checkbox'),
+                            value: acceptedTerms,
+                            activeColor: AppTheme.primaryMint,
+                            checkColor: const Color(0xFF00241D),
+                            onChanged: (v) =>
+                                setModalState(() => acceptedTerms = v ?? false),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Wrap(
+                            children: [
+                              GestureDetector(
+                                onTap: () => setModalState(
+                                  () => acceptedTerms = !acceptedTerms,
+                                ),
+                                child: const Text(
+                                  'I agree to the ',
+                                  style: TextStyle(
+                                    color: Color(0xFFB8CBD8),
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                              ),
+                              GestureDetector(
+                                onTap: () =>
+                                    LegalDialogs.showTermsDialog(parentContext),
+                                child: const Text(
+                                  'Terms',
+                                  style: TextStyle(
+                                    color: AppTheme.primaryMint,
+                                    fontSize: 12.5,
+                                    decoration: TextDecoration.underline,
+                                  ),
+                                ),
+                              ),
+                              const Text(
+                                ' & ',
+                                style: TextStyle(
+                                  color: Color(0xFFB8CBD8),
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                              GestureDetector(
+                                onTap: () => LegalDialogs.showPrivacyDialog(
+                                  parentContext,
+                                ),
+                                child: const Text(
+                                  'Privacy Policy',
+                                  style: TextStyle(
+                                    color: AppTheme.primaryMint,
+                                    fontSize: 12.5,
+                                    decoration: TextDecoration.underline,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (inlineError != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        inlineError!,
+                        style: const TextStyle(
+                          color: AppTheme.accentPink,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: ElevatedButton(
+                        key: const ValueKey('guest_link_email_submit'),
+                        onPressed: busy ? null : submitEmailLink,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppTheme.primaryMint,
+                          foregroundColor: const Color(0xFF00241D),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        child: busy
+                            ? const SpenteeLoading.inline(
+                                size: 20,
+                                color: Color(0xFF00241D),
+                              )
+                            : const Text(
+                                'Create account',
+                                style: TextStyle(
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('guest_link_google_button'),
+                        onPressed: busy ? null : submitGoogleLink,
+                        icon: const Icon(Icons.g_mobiledata_rounded, size: 24),
+                        label: const Text(
+                          'Continue with Google',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(color: Color(0xFF17465A)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  // --- GUEST SIGN IN TO EXISTING ACCOUNT ---
+  void _showSignInFromGuestSheet(
+    BuildContext parentContext,
+    AppState appState,
+  ) {
+    final emailCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    final guestSnapshot = appState.captureGuestDataSnapshot();
+    bool mergeGuestData = guestSnapshot.hasData;
+    bool obscurePass = true;
+    bool busy = false;
+    String? inlineError;
+
+    showModalBottomSheet<void>(
+      context: parentContext,
+      backgroundColor: const Color(0xFF0A181D),
+      barrierColor: Colors.black.withValues(alpha: 0.75),
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            Future<void> finishSignIn(AuthSessionResult session) async {
+              await appState.setUserProfile(
+                name: session.displayName,
+                email: session.email,
+                uid: session.uid,
+                isGuest: false,
+                emailVerificationPending: session.emailVerificationPending,
+                onboardingCompleted: true,
+                awaitSyncMigration:
+                    mergeGuestData && !session.emailVerificationPending,
+              );
+              GuestMergeSummary? summary;
+              if (mergeGuestData && guestSnapshot.hasData) {
+                summary = await appState
+                    .mergeGuestDataIntoCurrentAccount(guestSnapshot);
+              }
+              if (!sheetCtx.mounted) return;
+              Navigator.pop(sheetCtx);
+              if (!parentContext.mounted) return;
+              if (session.emailVerificationPending) {
+                Navigator.of(parentContext).pushAndRemoveUntil(
+                  MaterialPageRoute(
+                    builder: (_) => const EmailVerificationScreen(),
+                  ),
+                  (route) => false,
+                );
+                return;
+              }
+              final msg = (summary != null && summary.totalMerged > 0)
+                  ? 'Signed in and merged ${summary.totalMerged} guest item(s) safely.'
+                  : 'Signed in to your account.';
+              ScaffoldMessenger.of(parentContext).showSnackBar(
+                SnackBar(
+                  content: Text(msg),
+                  backgroundColor: const Color(0xFF092E27),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+            }
+
+            Future<void> submitEmailSignIn() async {
+              if (busy) return;
+              final email = emailCtrl.text.trim().toLowerCase();
+              final pass = passCtrl.text;
+              final emailRegex = RegExp(r'^[\w\.-]+@[\w\.-]+\.\w{2,}$');
+              if (email.isEmpty || !emailRegex.hasMatch(email)) {
+                setModalState(
+                  () => inlineError = 'Please enter a valid email address.',
+                );
+                return;
+              }
+              if (pass.isEmpty) {
+                setModalState(() => inlineError = 'Please enter your password.');
+                return;
+              }
+              setModalState(() {
+                busy = true;
+                inlineError = null;
+              });
+              try {
+                final session = await AuthService.instance
+                    .performSignInWithEmail(email: email, password: pass);
+                await finishSignIn(session);
+              } catch (e) {
+                setModalState(() {
+                  busy = false;
+                  inlineError = AuthService.getErrorMessage(e);
+                });
+              }
+            }
+
+            Future<void> submitGoogleSignIn() async {
+              if (busy) return;
+              setModalState(() {
+                busy = true;
+                inlineError = null;
+              });
+              try {
+                final session = await AuthService.instance
+                    .performSignInWithGoogleForLogin();
+                if (session == null) {
+                  if (sheetCtx.mounted) setModalState(() => busy = false);
+                  return;
+                }
+                await finishSignIn(session);
+              } catch (e) {
+                setModalState(() {
+                  busy = false;
+                  inlineError = AuthService.getErrorMessage(e);
+                });
+              }
+            }
+
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 14,
+                bottom: MediaQuery.of(sheetCtx).viewInsets.bottom + 24,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1E3842),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Sign In to Existing Account',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Choose whether to bring your guest data into the existing account.',
+                      style: TextStyle(
+                        color: Color(0xFF88A8B6),
+                        fontSize: 13,
+                      ),
+                    ),
+                    if (guestSnapshot.hasData) ...[
+                      const SizedBox(height: 14),
+                      Container(
+                        key: const ValueKey('guest_merge_toggle_card'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF061E24),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: AppTheme.primaryMint.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Merge guest data into account',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    mergeGuestData
+                                        ? 'Your guest records will be added without duplicates.'
+                                        : 'Current unlinked guest changes will not be merged.',
+                                    style: const TextStyle(
+                                      color: Color(0xFF88A8B6),
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Switch.adaptive(
+                              key: const ValueKey('guest_merge_switch'),
+                              value: mergeGuestData,
+                              activeTrackColor: AppTheme.primaryMint,
+                              onChanged: busy
+                                  ? null
+                                  : (val) =>
+                                      setModalState(() => mergeGuestData = val),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    TextField(
+                      key: const ValueKey('guest_signin_email_field'),
+                      controller: emailCtrl,
+                      keyboardType: TextInputType.emailAddress,
+                      autocorrect: false,
+                      style: const TextStyle(color: Colors.white, fontSize: 15),
+                      decoration: InputDecoration(
+                        hintText: 'Email address',
+                        hintStyle: const TextStyle(color: Color(0xFF5C7885)),
+                        prefixIcon: const Icon(
+                          Icons.mail_outline_rounded,
+                          color: AppTheme.primaryMint,
+                          size: 20,
+                        ),
+                        filled: true,
+                        fillColor: const Color(0xFF061418),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide:
+                              const BorderSide(color: Color(0xFF143540)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      key: const ValueKey('guest_signin_password_field'),
+                      controller: passCtrl,
+                      obscureText: obscurePass,
+                      autocorrect: false,
+                      style: const TextStyle(color: Colors.white, fontSize: 15),
+                      decoration: InputDecoration(
+                        hintText: 'Password',
+                        hintStyle: const TextStyle(color: Color(0xFF5C7885)),
+                        prefixIcon: const Icon(
+                          Icons.lock_outline_rounded,
+                          color: AppTheme.primaryMint,
+                          size: 20,
+                        ),
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            obscurePass
+                                ? Icons.visibility_off_outlined
+                                : Icons.visibility_outlined,
+                            color: const Color(0xFF88A0A8),
+                            size: 20,
+                          ),
+                          onPressed: () =>
+                              setModalState(() => obscurePass = !obscurePass),
+                        ),
+                        filled: true,
+                        fillColor: const Color(0xFF061418),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide:
+                              const BorderSide(color: Color(0xFF143540)),
+                        ),
+                      ),
+                    ),
+                    if (inlineError != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        inlineError!,
+                        style: const TextStyle(
+                          color: AppTheme.accentPink,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: ElevatedButton(
+                        key: const ValueKey('guest_signin_submit'),
+                        onPressed: busy ? null : submitEmailSignIn,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppTheme.primaryMint,
+                          foregroundColor: const Color(0xFF00241D),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        child: busy
+                            ? const SpenteeLoading.inline(
+                                size: 20,
+                                color: Color(0xFF00241D),
+                              )
+                            : const Text(
+                                'Sign in',
+                                style: TextStyle(
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('guest_signin_google_button'),
+                        onPressed: busy ? null : submitGoogleSignIn,
+                        icon: const Icon(Icons.g_mobiledata_rounded, size: 24),
+                        label: const Text(
+                          'Continue with Google',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(color: Color(0xFF17465A)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  // --- EXISTING ACCOUNT CONFLICT DIALOG ---
+  Future<void> _showExistingAccountConflictDialog({
+    required BuildContext parentContext,
+    required AppState appState,
+    required String accountLabel,
+    required Future<AuthSessionResult> Function() signInAction,
+  }) async {
+    final guestSnapshot = appState.captureGuestDataSnapshot();
+    await showDialog<void>(
+      context: parentContext,
+      builder: (dialogCtx) {
+        bool working = false;
+        String? dialogError;
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            Future<void> proceed({required bool merge}) async {
+              if (working) return;
+              setDialogState(() {
+                working = true;
+                dialogError = null;
+              });
+              try {
+                final session = await signInAction();
+                await appState.setUserProfile(
+                  name: session.displayName,
+                  email: session.email,
+                  uid: session.uid,
+                  isGuest: false,
+                  emailVerificationPending: session.emailVerificationPending,
+                  onboardingCompleted: true,
+                  awaitSyncMigration:
+                      merge && !session.emailVerificationPending,
+                );
+                GuestMergeSummary? summary;
+                if (merge && guestSnapshot.hasData) {
+                  summary = await appState
+                      .mergeGuestDataIntoCurrentAccount(guestSnapshot);
+                }
+                if (!dialogCtx.mounted) return;
+                Navigator.pop(dialogCtx);
+                if (!parentContext.mounted) return;
+                if (session.emailVerificationPending) {
+                  Navigator.of(parentContext).pushAndRemoveUntil(
+                    MaterialPageRoute(
+                      builder: (_) => const EmailVerificationScreen(),
+                    ),
+                    (route) => false,
+                  );
+                  return;
+                }
+                final msg = merge && summary != null
+                    ? 'Signed in and merged ${summary.totalMerged} guest record(s) without duplicates.'
+                    : 'Signed in to $accountLabel.';
+                ScaffoldMessenger.of(parentContext).showSnackBar(
+                  SnackBar(
+                    content: Text(msg),
+                    backgroundColor: const Color(0xFF092E27),
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+              } catch (e) {
+                setDialogState(() {
+                  working = false;
+                  dialogError = AuthService.getErrorMessage(e);
+                });
+              }
+            }
+
+            return AlertDialog(
+              backgroundColor: const Color(0xFF091C24),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              title: const Row(
+                children: [
+                  Icon(
+                    Icons.merge_type_rounded,
+                    color: AppTheme.primaryMint,
+                    size: 22,
+                  ),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Account Already Exists',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 18,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '$accountLabel already belongs to an existing Spentee account.\n\n'
+                    'Your current guest data has been kept untouched. Choose how you would like to continue:',
+                    style: const TextStyle(
+                      color: Color(0xFF9BB4C0),
+                      fontSize: 13.5,
+                      height: 1.45,
+                    ),
+                  ),
+                  if (dialogError != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      dialogError!,
+                      style: const TextStyle(
+                        color: AppTheme.accentPink,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  key: const ValueKey('conflict_cancel_button'),
+                  onPressed: working ? null : () => Navigator.pop(dialogCtx),
+                  child: const Text(
+                    'Stay as Guest',
+                    style: TextStyle(color: Color(0xFF88A8B6)),
+                  ),
+                ),
+                TextButton(
+                  key: const ValueKey('conflict_no_merge_button'),
+                  onPressed: working ? null : () => proceed(merge: false),
+                  child: const Text(
+                    'Sign in without merging',
+                    style: TextStyle(color: Color(0xFFCBD9E4)),
+                  ),
+                ),
+                ElevatedButton(
+                  key: const ValueKey('conflict_merge_button'),
+                  onPressed: working ? null : () => proceed(merge: true),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.primaryMint,
+                    foregroundColor: const Color(0xFF00241D),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: working
+                      ? const SpenteeLoading.inline(
+                          size: 18,
+                          color: Color(0xFF00241D),
+                        )
+                      : const Text(
+                          'Sign in & Merge Data',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+class _GuestAccountCard extends StatelessWidget {
+  final VoidCallback onCreateAccount;
+  final VoidCallback onSignIn;
+
+  const _GuestAccountCard({
+    required this.onCreateAccount,
+    required this.onSignIn,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const ValueKey('profile_guest_card'),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF072329), Color(0xFF051821)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: AppTheme.primaryMint.withValues(alpha: 0.45),
+          width: 1.1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppTheme.primaryMint.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.person_pin_rounded,
+                  color: AppTheme.primaryMint,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'Guest account',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Create an account to save your data permanently and keep access to it when changing devices.',
+            style: TextStyle(
+              color: Color(0xFF9BB4C0),
+              fontSize: 13,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton(
+                  key: const ValueKey('guest_create_account_button'),
+                  onPressed: onCreateAccount,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.primaryMint,
+                    foregroundColor: const Color(0xFF00241D),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: const Text(
+                    'Create account',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton(
+                  key: const ValueKey('guest_sign_in_button'),
+                  onPressed: onSignIn,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Color(0xFF1F5364)),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: const Text(
+                    'Sign in',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
